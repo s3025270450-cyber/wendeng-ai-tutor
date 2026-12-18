@@ -23,29 +23,11 @@ def settings():
     return key, model
 
 
-class DemoCall(Exception):
-    """Only this allowlisted tool name can trigger a second, structured generation."""
-
-
-DEMO_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "show_teaching_demo",
-        "description": "展示有助于理解的交互图形、动画或空间模型。只在确实有用时调用。",
-        "parameters": {
-            "type": "object",
-            "properties": {"goal": {"type": "string", "description": "具体的观察目标"}},
-            "required": ["goal"],
-        },
-    },
-}
-
-
-async def complete(messages, key, model, mode="discuss"):
+async def complete(messages, key, model, mode):
     from trial import charge
 
     if not key:
-        async for token in offline(messages):
+        async for token in offline(messages, mode):
             yield token
         return
     if not key.isascii() or any(c.isspace() for c in key):
@@ -57,15 +39,15 @@ async def complete(messages, key, model, mode="discuss"):
         max_tokens=2500,
         thinking={"type": "disabled"},
     )
-    if mode == "scene":
-        payload.update(response_format={"type": "json_object"}, max_tokens=5500)
-    elif mode == "discuss":
-        payload["tools"] = [DEMO_TOOL]
-    elif mode in ("hint", "clarify"):
-        payload["max_tokens"] = 180
+    if mode in ("plan", "scene"):
+        payload.update(
+            response_format={"type": "json_object"},
+            max_tokens=750 if mode == "plan" else 5500,
+        )
+    elif mode in ("hint", "clarify", "guided"):
+        payload["max_tokens"] = 280
     if not charge():
         raise ModelError("本次体验的模型调用额度已用完，仍可查看记录和打开已保存的演示。")
-    name, args = "", ""
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=12)) as client:
             async with client.stream(
@@ -88,24 +70,11 @@ async def complete(messages, key, model, mode="discuss"):
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
-                        if name:
-                            if mode != "discuss" or name != "show_teaching_demo":
-                                raise ModelError("无法识别演示请求，请选择“演示”重试。")
-                            goal = json.loads(args or "{}").get("goal")
-                            if not isinstance(goal, str) or not goal.strip():
-                                raise ModelError("请试着描述想观察的变化。")
-                            raise DemoCall(goal[:500])
                         return
                     body = json.loads(data)
                     if "error" in body:
                         raise ModelError("模型服务返回异常，稍后再试。")
                     for choice in body.get("choices", [])[:1]:
-                        for call in choice.get("delta", {}).get("tool_calls") or []:
-                            if call.get("index", 0) != 0:
-                                continue
-                            fn = call.get("function", {})
-                            name += fn.get("name") or ""
-                            args += fn.get("arguments") or ""
                         if content := choice.get("delta", {}).get("content"):
                             yield content
                         stop = choice.get("finish_reason")
@@ -120,18 +89,63 @@ async def complete(messages, key, model, mode="discuss"):
         raise ModelError("无法读取模型回复，请稍后重试。") from None
 
 
-async def offline(messages):
+async def offline(messages, mode):
     """Scripted examples to use only before a key is configured."""
+    from pedagogy import stop_request
+
     q = messages[-1]["content"]
     meta = json.loads(messages[1]["content"])
     topic = meta["lesson"]
-    if "我没听懂" in q or "我没懂" in q:
+    previous = messages[-2]["content"] if messages[-2]["role"] == "assistant" else ""
+    square = "甲烷" in topic and "固定第一个氯" in previous
+    if square and mode == "clarify":
+        answer = "先把正方形的左上角标成氯，剩下三个角里哪些和它共用一条边？"
+    elif mode == "clarify":
         answer = (
-            "我们先找出卡住的地方。你是对 **"
-            + meta["topics"][0]
-            + "** 本身有疑问，还是某一步推理接不上？可以用自己的话说说。"
+            "看到 CH₄ 时，你脑海里浮现的图形是什么样的？"
+            if "甲烷" in topic
+            else "听到“" + meta["topics"][0][:30] + "”时，你会怎么用自己的话描述它？"
         )
-    elif "甲烷" in topic and any(w in q for w in ["二氯", "排除", "推理", "证明"]):
+    elif mode == "hint":
+        if square and not any(w in q for w in ["光照", "氯气"]):
+            answer = "比一比从第一个氯到其余三个顶点的距离。"
+        elif "甲烷" in topic and any(w in q for w in ["光照", "氯气"]):
+            answer = "先看第一步，哪一种分子可能会吸收光能而断键？"
+        elif "甲烷" in topic:
+            answer = "先画出你认为可能的排列，挑两个位置做上标记。"
+        elif "导数" in topic:
+            answer = "先观察这个点两侧的函数变化方向。"
+        else:
+            answer = "先圈出题目里已经给出的条件，看看哪一条还没用过。"
+    elif (
+        square
+        and any(w in q for w in ["两种", "相邻", "对角", "相对"])
+        and meta.get("selected_style") != "explain"
+        and "直接讲" not in q
+    ):
+        answer = (
+            "实验只观察到一种二氯甲烷。把这个事实和你刚才的推断放在一起，你会怎么判断正方形假设？"
+        )
+    elif mode == "guided":
+        if "甲烷" in topic and any(w in q for w in ["正方形", "平面", "二氯", "四面体", "结构"]):
+            answer = "正方形的四个顶点确实等价。试着把两个氢换成氯，固定第一个氯的位置，第二个氯可以放在哪些不同的位置？"
+        elif "甲烷" in topic and "光照" in q:
+            answer = "光可以让氯分子中的化学键断裂。反应刚开始时，哪些粒子可能先出现？"
+        elif "导数" in topic:
+            answer = "把切线水平的点标出来。经过这个点前后，函数的变化方向一定会改变吗？"
+        elif "动量" in topic:
+            answer = "先把两辆车看成一个整体。碰撞时，哪些力来自这个整体的外部？"
+        else:
+            answer = "先把刚才的想法当作假设。你能用手头的哪个条件检验它？"
+    elif stop_request(q):
+        answer = "好，随时可以接着聊。"
+    elif "甲烷" in topic and (
+        any(w in q for w in ["二氯", "排除", "推理", "证明", "正方形", "平面"])
+        or (
+            (square or "正方形假设" in previous)
+            and any(w in q for w in ["直接讲", "相邻", "对角", "相对", "两种", "继续"])
+        )
+    ):
         answer = """这里要分清两件事，**排除一种构型**和**证明唯一的构型**。
 
 假如四个氢位于正方形的四个顶点，替换两个氢会有两种位置关系。
@@ -147,9 +161,7 @@ async def offline(messages):
     elif "甲烷" in topic and any(w in q for w in ["甲烷", "四面", "键角", "空间"]):
         answer = """先把纸上的十字形放到一边。它画出的是**哪些原子相连**，没有表示真实的空间方向。
 
-想象从中心向外伸出四根杆子。甲烷中碳周围有四对成键电子，没有孤电子对。按价层电子对互斥模型，四对电子尽量相互远离，会指向正四面体的四个顶点，彼此夹角约为 **109°28′**。
-
-如果四根杆子都放在一个平面上，相邻两根之间最大的均匀夹角是多少呢？"""
+想象从中心向外伸出四根杆子。甲烷中碳周围有四对成键电子，没有孤电子对。按价层电子对互斥模型，四对电子尽量相互远离，会指向正四面体的四个顶点，彼此夹角约为 **109°28′**。"""
     elif "导数" in topic and any(w in q for w in ["极值", "零"]):
         answer = "看一个反例，$f(x)=x^3$ 的导数是 $3x^2$，在原点处等于零。但它在原点两侧都递增，所以原点不是极值点。"
     elif "导数" in topic and any(w in q for w in ["导数", "割线", "切线"]):

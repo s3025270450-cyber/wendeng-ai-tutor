@@ -35,8 +35,22 @@ NEW = {
     "case",
     json.loads((pedagogy.DIR / "evaluations/teaching_cases.json").read_text(encoding="utf8")),
 )
-def test_strategy(case):
-    assert pedagogy.choose(case["text"]) == case["mode"]
+def test_local_strategy(case):
+    plan = pedagogy.fallback_plan(case["text"], case.get("intent", "auto"), offline=True)
+    assert ("demo" if plan.demo_goal else plan.response_depth) == case["mode"]
+
+
+def decision(depth="explain", **fields):
+    return json.dumps(
+        {
+            "confusion_clear": True,
+            "response_depth": depth,
+            "teaching_strategy": "根据本轮目标选择观察方法",
+            "teaching_goal": "观察摆的变化",
+            **fields,
+        },
+        ensure_ascii=False,
+    )
 
 
 @pytest.mark.parametrize(
@@ -78,27 +92,38 @@ def test_local_scene_revision_matches_only_exact_source(tmp_path, monkeypatch):
     assert studio.scene_source(source) == NEW
 
 
-def test_pause_and_one_step_no_answer_in_stream(client, monkeypatch):
+def test_guidance_and_one_step_no_answer_in_stream(client, monkeypatch):
     calls = []
 
-    async def fake(*args):
-        calls.append(args[-1])
-        yield "你先看看图里相邻的位置。"
-        yield "最后答案是一整段结论。"
+    async def fake(messages, key, model, mode):
+        calls.append(mode)
+        if mode == "plan":
+            yield decision("guided", stop_at="只问一个位置关系", avoid_revealing="内部标记")
+        elif mode == "guided":
+            yield "先假设它是正方形。固定第一个顶点，其他位置都一样吗？"
+            yield "最后答案是一整段结论。"
+        else:
+            yield "你先看看图里相邻的位置。"
+            yield "最后答案是一整段结论。"
 
     monkeypatch.setattr(llm, "complete", fake)
     monkeypatch.setattr(llm, "settings", lambda: ("fake", "model"))
-    c = client
-    b = branch(c)
-    _, pause = send(c, b, "我先自己想想")
-    assert pause["engine"] == "自主思考" and not calls
-    res = c.post(
+    b = branch(client)
+    _, guided = send(client, b, "我觉得平面正方形也能满足四个氢等价")
+    assert guided["content"] == "先假设它是正方形。固定第一个顶点，其他位置都一样吗？"
+    assert calls == ["plan", "guided"]
+    res = client.post(
         "/api/branches/" + b + "/chat",
-        json={"head": pause["id"], "text": "一个新问题", "intent": "hint"},
+        json={"head": guided["id"], "text": "一个新问题", "intent": "hint"},
     )
-    assert "最后答案" not in res.text and "相邻的位置" in res.text and calls == ["hint"]
-    _, ans = send(c, b, "直接讲解")
-    assert "最后答案" in ans["content"] and calls[-1] == "explain"
+    assert "最后答案" not in res.text and "相邻的位置" in res.text
+    assert "内部标记" not in res.text and calls[-2:] == ["plan", "hint"]
+    head = client.get("/api/branches/" + b).json()["branch"]["head"]
+    full = client.post(
+        "/api/branches/" + b + "/chat",
+        json={"head": head, "text": "直接讲吧", "intent": "explain"},
+    )
+    assert "最后答案" in full.text and calls[-2:] == ["plan", "explain"]
 
 
 def test_student_demonstration_branch_and_sharing(client):
@@ -136,7 +161,11 @@ def test_nonpreset_and_revision(client, monkeypatch):
 
     async def fake(messages, key, model, mode):
         requests.append((messages, mode))
-        if len(requests) == 1:
+        if mode == "plan":
+            yield decision(demo_goal="让学生观察摆长", reuse_demo="再加" in messages[-1]["content"])
+        elif mode != "scene":
+            yield "试着调整摆长。"
+        elif len(requests) == 1:
             yield '{"title":"invalid"}'
         else:
             yield json.dumps(NEW)
@@ -165,10 +194,11 @@ def test_nonpreset_and_revision(client, monkeypatch):
     _, ans = send(c, b, "帮我做一个阻尼摆动画")
     assert ans["scene"]["title"] == NEW["title"]
     send(c, b, "再加一条水平参考线")
-    assert json.loads(requests[-1][0][1]["content"])["previous"] == NEW
+    assert requests[-2][1] == "scene"
+    assert json.loads(requests[-2][0][1]["content"])["previous"] == NEW
 
 
-def test_real_adapter_format_and_tool_deltas(client, monkeypatch):
+def test_real_adapter_plan_scene_and_answer(client, monkeypatch):
     requests = []
 
     def delta(part):
@@ -179,21 +209,21 @@ def test_real_adapter_format_and_tool_deltas(client, monkeypatch):
     def transport(request):
         data = json.loads(request.content)
         requests.append(data)
-        if "tools" in data:
-            parts = [
-                {
-                    "tool_calls": [
-                        {
-                            "index": 0,
-                            "function": {"name": "show_teaching_demo", "arguments": '{"goal":'},
-                        }
-                    ]
-                },
-                {"tool_calls": [{"index": 0, "function": {"arguments": '"观察衰减"}'}}]},
-            ]
-        else:
+        if len(requests) == 1:
             assert data["response_format"] == {"type": "json_object"}
+            raw = decision("guided", demo_goal="观察衰减", stop_at="先比较两次摆动")
+            parts = [{"content": raw[:15]}, {"content": raw[15:]}]
+        elif len(requests) == 2:
+            assert data["response_format"] == {"type": "json_object"}
+            context = json.loads(data["messages"][-1]["content"])["context"]
+            assert context["teaching_plan"]["demo_goal"] == "观察衰减"
+            assert context["teaching_plan"]["stop_at"] == "先比较两次摆动"
             parts = [{"content": json.dumps(NEW)}]
+        else:
+            assert "response_format" not in data and "tools" not in data
+            context = json.loads(data["messages"][1]["content"])
+            assert context["generated_demo"]["title"] == NEW["title"]
+            parts = [{"content": "对比两次摆动。"}, {"content": "高度有变化吗？"}]
         return httpx.Response(200, text="".join(delta(p) for p in parts) + "data: [DONE]\n\n")
 
     monkeypatch.setattr(llm, "settings", lambda: ("fake", "test-model"))
@@ -201,8 +231,8 @@ def test_real_adapter_format_and_tool_deltas(client, monkeypatch):
         llm.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(transport))
     )
     _, a = send(client, branch(client), "我想象不出摆的运动")
-    assert len(requests) == 2 and a["scene"]["title"] == NEW["title"]
-    assert "观察衰减" in requests[-1]["messages"][-1]["content"]
+    assert len(requests) == 3 and a["scene"]["title"] == NEW["title"]
+    assert a["content"] == "对比两次摆动。高度有变化吗？"
 
 
 def test_invitation_gate_and_quota(client, monkeypatch):

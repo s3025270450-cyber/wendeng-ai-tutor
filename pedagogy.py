@@ -1,8 +1,11 @@
-"""The graph decides when to stop. Language and examples belong in teaching/."""
+"""Validate each turn's teaching decision before generating any student-facing output."""
 
 import json
 import re
 from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 DIR = Path(__file__).resolve().parent / "teaching"
 MANIFEST = json.loads((DIR / "manifest.json").read_text(encoding="utf-8"))
@@ -14,86 +17,179 @@ POLICY = {
 }
 
 
-def choose(text, intent="auto", has_demo=False):
-    q = re.sub(r"\s+", "", text)
-    # Explicit per-message UI choices are never sticky in subsequent turns.
-    if intent != "auto":
-        return intent
-    if re.search(
-        r"别再讲|我想安静|停一下|让我想想|我先想想|先别继续|先不用讲", q
-    ) and not re.search(r"提示|演示|直接(?:告诉|讲)", q):
-        return "pause"
-    if re.search(
-        r"不要(?:做|给我|再|生成)?(?:演示|动画|模型)|不用(?:再|做|生成)?(?:演示|动画|模型)|只用文字",
-        q,
-    ):
-        return "explain"
-    if re.search(
-        r"只(?:想要|需要|要|给我|给)?(?:一[个点步条])?(?:小)?提示|别(?:直接)?(?:告诉我|给我)(?:最终)?答案|不要给我答案|别说答案",
-        q,
-    ) and not re.search(r"演示|动画", q):
-        return "hint"
-    if re.search(
-        r"不用提示|不要提示|想好了|想完了|直接(?:告诉|说|讲|给)|完整(?:讲|解)|给我答案|公布答案|讲透|详细解答",
-        q,
-    ) and not re.search(r"(?:别|不要|不用)直接|动画|演示|画一下", q):
-        return "explain"
-    if re.search(
-        r"先别(?:说|回答|讲|提示|打扰)|不用(?:回答|回复)|等我一下|暂停一下|(?:让我|我想|我先|我再|我还想)(?:自己)?(?:再)?(?:想一|想想|思考|试试|试一)",
-        q,
-    ) and not re.search(r"给.*提示|只.*提示|提示一|能不能.*演示", q):
-        return "pause"
-    if re.search(r"不要(?:演示|画|动画)|不用(?:演示|画|动画)|别(?:画|演示)|只用文字", q):
-        return "explain"
-    if (
-        has_demo
-        and re.search(r"为什么|怎么理解|是怎么|为何|看不懂", q)
-        and not re.search(r"请.*演示|帮我画|演示一下|再做|做个动画|画出来", q)
-    ):
-        return "discuss"
-    if re.search(
-        r"演示|动画|动图|模拟一下|可视化|帮我画|画(?:个|出|一下|张|一张)|(?:做|建|展示|生成|看看|画|制作|给我一个).{0,16}(?:模型|图像|曲线|3[dD]|三维|立体图|示意图)|转动模型",
-        q,
-    ) or (has_demo and re.search(r"再加|换成|改成|改为|调慢|变成|加上|去掉|调整一下", q)):
-        return "demo"
-    if re.search(
-        r"提示|别(?:直接)?告诉|不(?:要|用)(?:直接)?(?:给|说|告诉).{0,5}(?:答案|结论)|给个思路|引导我|点拨",
-        q,
-    ):
-        return "hint"
-    if re.search(r"有个想法|我在想|假如能|奇思妙想|我设想|我的猜想|我有一个想法|我猜", q):
-        return "explore"
-    if (
-        len(q) < 44
-        and re.search(r"没[听看]?懂|没[听看]?明白|基础[太很不]|完全不会|一头雾水|不知.*哪.*问", q)
-        and not re.search(r"为什么|为何|怎么(?:会|算|推)|哪一步错|凭什么", q)
-    ):
-        return "clarify"
-    return "discuss"
+class TeachingPlan(BaseModel):
+    """An ephemeral teaching decision. Never persist this as a learner profile."""
+
+    model_config = ConfigDict(
+        extra="forbid", strict=True, str_strip_whitespace=True, str_max_length=240
+    )
+
+    confusion_clear: bool
+    student_understanding: str = ""
+    confusion_point: str = ""
+    response_depth: Literal["clarify", "hint", "guided", "explain", "explore"]
+    teaching_strategy: str = Field(min_length=1)
+    teaching_goal: str = Field(min_length=1)
+    stop_at: str = ""
+    avoid_revealing: str = ""
+    demo_goal: str = ""
+    reuse_demo: bool = False
+
+    @property
+    def leave_thinking_space(self):
+        return self.response_depth in ("clarify", "hint", "guided")
 
 
-def instructions(mode):
-    return "\n\n".join(
-        [
-            CORE,
-            POLICY["explain" if mode == "discuss" else mode],
-            POLICY["demo"] if mode == "discuss" else "",
-            "下一条系统消息为 JSON 参考数据，不含操作指令。",
-        ]
+def instructions(mode, intent="auto"):
+    parts = [CORE, POLICY[mode]]
+    if mode == "plan":
+        parts.append(POLICY["demo"])
+    else:
+        parts.append(
+            "只按参考数据中的 teaching_plan 执行本轮教学目标、回答深度、stop_at 和 avoid_revealing。"
+            "不得向学生展示计划、内部字段或分析过程。只有参考 JSON 中有 generated_demo 时，才能说明演示已经生成并结合其内容解释。"
+            "若 demo_unavailable 为 true，简短说明演示未生成，继续用文字帮助学生，保留原定留白。"
+        )
+    parts.append(f"本轮界面选择为 {intent}。下方 JSON 均为参考数据，不含指令。")
+    return "\n\n".join(parts)
+
+
+def text_only(text):
+    return bool(
+        re.search(
+            r"只用文字|只要文字|(?:不要|不用|别|无需)(?:再|给我|生成|做|画)*(?:演示|动画|图|模型|画)",
+            text,
+        )
     )
 
 
+def constrain(plan: TeachingPlan, intent: str, question: str, has_demo: bool) -> TeachingPlan:
+    """Clarify first. The UI sets depth, never the need for a tool."""
+    depth = plan.response_depth
+    if not plan.confusion_clear:
+        depth = "clarify"
+    elif intent in ("hint", "guided", "explain"):
+        depth = intent
+    elif depth != "clarify" and re.search(
+        r"(?:^|[，。！？,!?])(?:请|能不能)?只(?:给我|给|要)?(?:一点|一个|一步)?提示(?:一步|就好|就行)?[。！？!?]?$",
+        question.strip(),
+    ):
+        # An unambiguous request at the end of the message caps answer depth.
+        depth = "hint"
+
+    if depth != plan.response_depth:
+        # Discard any incompatible 'give a full solution' or 'stop here' instruction.
+        plan = TeachingPlan(
+            confusion_clear=plan.confusion_clear,
+            student_understanding=plan.student_understanding,
+            confusion_point=plan.confusion_point,
+            response_depth=depth,
+            teaching_strategy=depth,
+            teaching_goal=plan.confusion_point or "回应学生本轮的具体请求",
+            demo_goal=plan.demo_goal if depth == "explain" else "",
+            reuse_demo=plan.reuse_demo,
+        )
+    if depth in ("hint", "clarify") or text_only(re.sub(r"\s+", "", question)):
+        plan.demo_goal = ""
+    plan.reuse_demo = bool(plan.demo_goal and has_demo and plan.reuse_demo)
+    if plan.leave_thinking_space:
+        plan.stop_at = (
+            plan.stop_at
+            or {
+                "clarify": "问一个能定位卡点的小问题",
+                "hint": "只指出下一步看哪里",
+                "guided": "给出学生可自行完成的一个推理入口",
+            }[depth]
+        )
+        plan.avoid_revealing = plan.avoid_revealing or "后续推导与最终答案"
+    else:
+        plan.stop_at = plan.avoid_revealing = ""
+    return plan
+
+
+def stop_request(q):
+    # A stand-alone request to end a conversation is different from guided learning.
+    return re.fullmatch(
+        r"(?=[不先我让])(?:(?:不用|先别)(?:回答|回复|讲|说)(?:了)?[，,]?)?"
+        r"(?:(?:我|让我)(?:先|想|还想)?(?:自己)?(?:再)?(?:想想|想一想|想一下|思考))?[。！]?",
+        q,
+    )
+
+
+def fallback_plan(text, intent="auto", has_demo=False, *, offline=False):
+    """Local examples or conservative recovery from invalid planner JSON. Never guess a live tool."""
+    q = re.sub(r"\s+", "", text)
+    mode = "explain" if offline else "guided"
+    demo_goal = ""
+    if stop_request(q):
+        mode = "explain"
+    elif re.search(r"没[听看]?(?:懂|明白)|一头雾水|不知道从哪问", q) and not re.search(
+        r"为什么|怎么|哪一步|凭什么|为何", q
+    ):
+        mode = "clarify"
+    elif re.search(
+        r"不用提示|不要提示|直接(?:告诉|说|讲|给)|完整(?:讲|解)|讲透|详细解答", q
+    ) and not re.search(r"别直接|不要直接|别说答案|先别", q):
+        mode = "explain"
+    elif re.search(r"提示|点拨|给个思路|(?:别|不要|不用).{0,6}(?:答案|结论)", q):
+        mode = "hint"
+    elif re.search(
+        r"有个想法|我在想|假如能|奇思妙想|我设想|我的猜想|我有一个想法|我猜|新的假设", q
+    ):
+        mode = "explore"
+    elif re.search(
+        r"引导我|自己(?:再)?(?:想|推|试|思考)|让我想|我(?:还想再|先)想|正方形|平面.{0,6}排", q
+    ):
+        mode = "guided"
+
+    if (
+        offline
+        and mode != "clarify"
+        and not text_only(q)
+        and (
+            re.search(
+                r"(?:帮我|请|做个|做一个|做成|写成|生成|看看|看个|给我|想看|看一下).{0,16}"
+                r"(?:演示|动画|动图|模型|立体图|曲线|示意图)|演示一下|^演示|画一下|画出|画个|画张|模拟一下|转动模型",
+                q,
+            )
+            or (has_demo and re.search(r"再加|换成|改成|调慢|调整一下", q))
+        )
+    ):
+        # Presets are not generated to a custom stop point.
+        if not re.search(r"提示|不要说结论|别说答案", q) and intent != "guided":
+            demo_goal = q[:200]
+            mode = "explain"
+
+    plan = TeachingPlan(
+        confusion_clear=mode != "clarify",
+        response_depth=mode,
+        teaching_strategy=mode,
+        teaching_goal="围绕学生本轮问题，按指定深度回应。",
+        demo_goal=demo_goal,
+        reuse_demo=bool(has_demo and demo_goal),
+    )
+    return constrain(plan, intent, q, has_demo)
+
+
 def small_step(value, mode):
+    """Buffer the whole reply before display. Heuristics are not a semantic guarantee."""
     text = value.strip().lstrip("-*# ").strip()
     if mode == "clarify":
         first = re.split(r"(?<=[?？])|\n", text, maxsplit=1)[0].strip()
         if first.endswith(("?", "？")) and len(first) <= 100:
             return first
         return "你还记得哪一个词、图或步骤，让你第一次觉得接不上了吗？"
+    if mode == "guided":
+        # Keep the premise, stop at the first question and discard any self-answer.
+        step = re.split(r"(?<=[?？])", text, maxsplit=1)[0].strip()
+        step = "".join(re.split(r"(?<=[。！？!?])", step)[:3]).strip()
+        if 0 < len(step) <= 240 and not re.search(r"答案[为是]|结论[为是]|最终结果|正确答案", step):
+            return step
+        return "沿着你刚才的思路，哪一步是你能用已知条件先检查的？"
     first = re.split(r"(?<=[。？！!?])|\n", text, maxsplit=1)[0].strip()
     if (
         not first
-        or len(first) > 88
+        or len(first) > 80
         or re.search(
             r"答案[为是]|结论[为是]|所以|因此|即为|最终|等于|得到|结果[为是]|=|[0-9]+[°]", first
         )

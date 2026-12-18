@@ -1093,8 +1093,7 @@ textarea {
   background: #fff;
   color: #4a675d;
 }
-.bar .chosen,
-.bar .demo-mode.chosen {
+.bar .chosen {
   color: #09604e;
   background: #def0e7;
   font-weight: 600;
@@ -1111,7 +1110,7 @@ textarea {
   min-width: 0;
 }
 @media (max-width: 600px) {
-  .bar button:not(.demo-mode):not(.send) {
+  .bar button:not(.send) {
     font-size: 0;
     gap: 0;
     flex: none;

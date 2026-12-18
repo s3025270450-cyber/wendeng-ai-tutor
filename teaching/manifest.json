@@ -1,13 +1,14 @@
 {
-  "version": "0.2.1",
+  "version": "0.3.0",
   "core": "TEACHING.md",
   "strategies": {
+    "plan": "strategies/plan.md",
+    "guided": "strategies/guided.md",
     "clarify": "strategies/clarify.md",
     "explain": "strategies/explain.md",
     "hint": "strategies/hint.md",
     "explore": "strategies/explore.md",
     "demo": "strategies/demo.md",
-    "pause": "strategies/pause.md",
     "scene": "strategies/scene.md"
   }
 }

@@ -216,7 +216,7 @@ class Memory(Input):
 
 
 class Ask(Input):
-    intent: Literal["auto", "hint", "explain", "demo", "pause"] = "auto"
+    intent: Literal["auto", "hint", "explain", "guided"] = "auto"
     demo_message: str | None = None
     text: str = Field(min_length=1, max_length=4000)
     head: str | None
@@ -584,8 +584,6 @@ async def chat(key: str, body: Ask, me=Depends(student)):
                 if event["type"] == "scene":
                     raw = event["raw"]
                     continue
-                if event["type"] == "reset":
-                    chunks.clear()
                 if event["type"] == "model":
                     provider = event["engine"]
                 if event["type"] == "text":

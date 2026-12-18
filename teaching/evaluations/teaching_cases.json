@@ -5,19 +5,19 @@
   },
   {
     "text": "我先自己想想",
-    "mode": "pause"
+    "mode": "explain"
   },
   {
     "text": "我还想再想一下",
-    "mode": "pause"
+    "mode": "explain"
   },
   {
     "text": "先别讲了",
-    "mode": "pause"
+    "mode": "explain"
   },
   {
     "text": "让我自己思考",
-    "mode": "pause"
+    "mode": "explain"
   },
   {
     "text": "能不能只给个提示？",
@@ -33,7 +33,7 @@
   },
   {
     "text": "我没懂为什么相邻和相对不一样",
-    "mode": "discuss"
+    "mode": "explain"
   },
   {
     "text": "我有个想法，供水能不能分用途？",
@@ -69,15 +69,15 @@
   },
   {
     "text": "甲烷为什么不是平面正方形？",
-    "mode": "discuss"
+    "mode": "guided"
   },
   {
     "text": "上一问先放一放，给我一个反例",
-    "mode": "discuss"
+    "mode": "explain"
   },
   {
     "text": "不用回答，我想自己再想想",
-    "mode": "pause"
+    "mode": "explain"
   },
   {
     "text": "我不想自己想了，直接讲吧",
@@ -89,7 +89,7 @@
   },
   {
     "text": "我自己想了一个新的假设",
-    "mode": "discuss"
+    "mode": "explore"
   },
   {
     "text": "能不能把雨滴下落画出来？",
@@ -97,15 +97,15 @@
   },
   {
     "text": "给我演示一下，先不要说结论",
-    "mode": "demo"
+    "mode": "hint"
   },
   {
     "text": "我先想想",
-    "mode": "pause"
+    "mode": "explain"
   },
   {
     "text": "让我想想",
-    "mode": "pause"
+    "mode": "explain"
   },
   {
     "text": "直接给我做个动画",
@@ -122,5 +122,41 @@
   {
     "text": "别给我答案",
     "mode": "hint"
+  },
+  {
+    "text": "只用文字，这个动画有什么错误？",
+    "mode": "explain"
+  },
+  {
+    "text": "我没听懂，只给我一点提示",
+    "intent": "hint",
+    "mode": "clarify"
+  },
+  {
+    "text": "甲烷为什么不是平面正方形？",
+    "intent": "explain",
+    "mode": "explain"
+  },
+  {
+    "text": "甲烷为什么不是平面正方形？",
+    "intent": "hint",
+    "mode": "hint"
+  },
+  {
+    "text": "怎么推导？",
+    "intent": "guided",
+    "mode": "guided"
+  },
+  {
+    "text": "我想自己推，带我想一想",
+    "mode": "guided"
+  },
+  {
+    "text": "我没懂为什么要光照",
+    "mode": "explain"
+  },
+  {
+    "text": "这个动画有什么错误？",
+    "mode": "explain"
   }
 ]

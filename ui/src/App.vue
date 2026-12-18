@@ -40,17 +40,13 @@ import Art from './Art.vue'
 import TeacherStudio from './TeacherStudio.vue'
 import Player from './studio/Player.vue'
 import { guideFor } from './studio/playback'
-import { Presentation, KeyRound, LogOut } from '@lucide/vue'
+import { KeyRound, LogOut } from '@lucide/vue'
 const relay = location.hostname.endsWith('.lhr.life') ? 'localhost.run' : 'Cloudflare'
 const code = ref(''),
   intent = ref('auto'),
   progress = ref(''),
   demoMessage = ref(''),
   signing = ref(false)
-function toggleDemo() {
-  intent.value = intent.value === 'demo' ? 'auto' : 'demo'
-  input.value?.focus()
-}
 function resetComposer() {
   draft.value = ''
   demoMessage.value = ''
@@ -150,7 +146,7 @@ async function identity() {
 }
 async function start() {
   await identity()
-  if (!home.value?.version)
+  if (!home.value?.version || home.value.version.startsWith('0.2.'))
     alertUser('本机服务仍是旧版，请在原窗口按 Ctrl+C，再双击 start.bat 后刷新')
   const key = localStorage.getItem('lesson-' + home.value!.me)
   const first = home.value!.lessons.find((l) => l.id === key) || home.value!.lessons[0]
@@ -250,14 +246,13 @@ async function options(data: Partial<Branch>) {
 }
 async function send() {
   if (busy.value || loading.value) return
-  if (!draft.value.trim() && intent.value === 'pause') draft.value = '我想先自己想一想。'
   if (!draft.value.trim()) return
   busy.value = true
   const text = draft.value.trim()
   const mode = intent.value,
     related = demoMessage.value,
     material = source.value || null
-  progress.value = mode === 'demo' ? '正在制作演示…' : '正在整理思路…'
+  progress.value = '正在整理思路…'
   let sent = false
   try {
     if (!active.value) await createChat()
@@ -276,7 +271,6 @@ async function send() {
         if (event.type === 'model') {
           engine.value = event.engine
         }
-        if (event.type === 'reset') stream.value = ''
         if (event.type === 'progress') progress.value = event.text
         if (event.type === 'text') stream.value += event.text
         if (event.type === 'done') {
@@ -640,8 +634,8 @@ onMounted(async () => {
               rows="2"
               :disabled="busy"
               :placeholder="
-                intent === 'demo'
-                  ? '描述你想看的变化，例如让两列波相遇…'
+                intent === 'guided'
+                  ? '说说你想到哪一步了，我们一起往下推…'
                   : intent === 'hint'
                     ? '只提示一步，保留结论给你自己想…'
                     : '哪一步没想通？想到什么都可以说…'
@@ -670,23 +664,13 @@ onMounted(async () => {
                 <option value="auto">自动</option>
                 <option value="hint">只提示一步</option>
                 <option value="explain">直接讲解</option>
-                <option value="pause">先让我想</option>
-                <option value="demo" hidden>演示</option>
+                <option value="guided">引导我思考</option>
               </select>
-              <button
-                class="demo-mode"
-                :class="{ chosen: intent === 'demo' }"
-                :disabled="busy"
-                @click="toggleDemo"
-                :aria-pressed="intent === 'demo'"
-              >
-                <Presentation />演示
-              </button>
               <small>Enter 发送</small
               ><button
                 aria-label="发送"
                 class="send"
-                :disabled="(!draft.trim() && intent !== 'pause') || busy || loading"
+                :disabled="!draft.trim() || busy || loading"
                 @click="send"
               >
                 <ArrowUp />

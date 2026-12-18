@@ -117,118 +117,123 @@ def build_context(lesson, branch, history, prefs, materials, selected=None):
 class Turn(TypedDict, total=False):
     messages: list[dict]
     intent: str
-    mode: str
     previous: dict | None
-    goal: str
+    teaching_plan: pedagogy.TeachingPlan
+    scene: dict | None
     answer: str
 
 
-def plan(state: Turn):
-    q = state["messages"][-1]["content"]
-    mode = pedagogy.choose(q, state.get("intent", "auto"), bool(state.get("previous")))
-    return {"mode": mode}
-
-
-def respond(text, engine, raw=None):
-    write = get_stream_writer()
-    write({"type": "model", "engine": engine})
-    if raw:
-        write({"type": "scene", "raw": raw})
-    write({"type": "text", "text": text})
-    return {"answer": text}
-
-
-def pause(state: Turn):
-    return respond(pedagogy.POLICY["pause"], "自主思考")
-
-
-async def one_step(state: Turn):
-    mode = state["mode"]
+def prompt_for(state: Turn, mode: str):
+    """Keep a single copy of the current question, plus separate, bounded reference data."""
     messages = state["messages"]
+    context = json.loads(messages[1]["content"])
+    if mode != "plan":
+        context["selected_style"] = state["intent"]
+        context["teaching_plan"] = state["teaching_plan"].model_dump()
+        if scene := state.get("scene"):
+            context["generated_demo"] = {
+                k: scene[k]
+                for k in ("title", "guide", "note", "controls", "readings")
+                if k in scene
+            }
+        elif state["teaching_plan"].demo_goal:
+            context["demo_unavailable"] = True
+    return [
+        {"role": "system", "content": pedagogy.instructions(mode, state["intent"])},
+        {"role": "system", "content": json.dumps(context, ensure_ascii=False)},
+        *messages[2:],
+    ]
+
+
+async def plan(state: Turn):
+    question = state["messages"][-1]["content"]
+    intent = state["intent"]
+    has_demo = bool(state.get("previous"))
     key, model = llm.settings()
-    meta = json.loads(messages[1]["content"])
     if not key:
-        if mode == "clarify":
-            q = (
-                "看到 CH₄ 时，你脑海里浮现的图形是什么样的？"
-                if "甲烷" in meta["lesson"]
-                else "听到“" + meta["topics"][0][:30] + "”时，你会怎么用自己的话描述它？"
-            )
-        else:
-            q = (
-                "先画出你认为可能的排列，挑两个位置做上标记。"
-                if "甲烷" in meta["lesson"]
-                else "先圈出问题里已经给出的条件，看看哪一条还没用过。"
-            )
-        return respond(q, "本地演示")
-    prompt = [{"role": "system", "content": pedagogy.instructions(mode)}, *messages[1:]]
-    value = "".join([s async for s in llm.complete(prompt, key, model, mode)])
-    return respond(pedagogy.small_step(value, mode), model)
+        return {"teaching_plan": pedagogy.fallback_plan(question, intent, has_demo, offline=True)}
+
+    write = get_stream_writer()
+    write({"type": "progress", "text": "正在结合课堂和前面的讨论理解你的问题…"})
+    raw = "".join([v async for v in llm.complete(prompt_for(state, "plan"), key, model, "plan")])
+    try:
+        decision = pedagogy.TeachingPlan.model_validate_json(raw)
+    except ValueError:
+        # A malformed decision must never be shown, reused as instructions or trigger a tool.
+        decision = pedagogy.fallback_plan(question, intent, has_demo)
+    else:
+        decision = pedagogy.constrain(decision, intent, question, has_demo)
+    return {"teaching_plan": decision}
 
 
 async def illustrate(state: Turn):
+    """Only the validated observation goal authorizes the scene tool."""
+    write = get_stream_writer()
     key, model = llm.settings()
     messages = state["messages"]
+    decision = state["teaching_plan"]
     context = json.loads(messages[1]["content"])
-    context["dialogue"] = messages[2:-1][-6:]
-    q = messages[-1]["content"]
+    question = messages[-1]["content"]
     if not key:
-        tag = scenes.match_preset(q, context["lesson"])
+        tag = scenes.match_preset(question, context["lesson"])
         if not tag:
             raise llm.ModelError("本地演示没有这个示例。配置 DeepSeek 后可生成新的动画或模型。")
-        raw = scenes.PRESETS[tag]
-        model = "内置示例"
-    else:
-        get_stream_writer()({"type": "progress", "text": "正在设计演示并校验公式…"})
-        if state.get("goal"):
-            context["observation"] = state["goal"]
-        raw = await scenes.generate(q, context, key, model, state.get("previous"))
-    return respond(raw["guide"], model, raw)
+        return {"scene": scenes.PRESETS[tag]}
+
+    write({"type": "progress", "text": "正在设计演示并校验公式…"})
+    context["dialogue"] = messages[2:-1][-6:]
+    context["teaching_plan"] = decision.model_dump()
+    previous = state.get("previous") if decision.reuse_demo else None
+    try:
+        raw = await scenes.generate(question, context, key, model, previous)
+    except scenes.SceneUnavailable:
+        # Do not replace the entire answer with a tool failure, or echo raw tool output.
+        return {"scene": None}
+    if decision.leave_thinking_space:
+        raw["guide"] = pedagogy.small_step(raw["guide"], "guided")
+    return {"scene": raw}
 
 
 async def teach(state: Turn):
     write = get_stream_writer()
     key, model = llm.settings()
-    write({"type": "model", "engine": model if key else "本地演示"})
+    decision = state["teaching_plan"]
+    mode = decision.response_depth
+    scene = state.get("scene")
+    engine = model if key else ("内置示例" if scene else "本地演示")
+    write({"type": "model", "engine": engine})
+    if scene:
+        write({"type": "scene", "raw": scene})
+    if not key and scene:
+        write({"type": "text", "text": scene["guide"]})
+        return {"answer": scene["guide"]}
+
+    write({"type": "progress", "text": "正在组织回复…"})
     chunks = []
-    mode = state["mode"]
-    messages = [{"role": "system", "content": pedagogy.instructions(mode)}, *state["messages"][1:]]
-    try:
-        async for value in llm.complete(messages, key, model, mode):
-            chunks.append(value)
+    async for value in llm.complete(prompt_for(state, mode), key, model, mode):
+        chunks.append(value)
+        if not decision.leave_thinking_space:
             write({"type": "text", "text": value})
-    except llm.DemoCall as call:
-        write({"type": "reset"})
-        return {"goal": str(call)}
-    if not "".join(chunks).strip():
+    answer = "".join(chunks)
+    if not answer.strip():
         raise llm.ModelError("没有收到可显示的内容，请重试。")
-    return {"answer": "".join(chunks)}
+    if decision.leave_thinking_space:
+        # Never stream the unfiltered draft, even if the model adds an answer after a question.
+        answer = pedagogy.small_step(answer, mode)
+        write({"type": "text", "text": answer})
+    return {"answer": answer}
 
 
 builder = StateGraph(Turn)
-for name, fn in [
-    ("plan", plan),
-    ("pause", pause),
-    ("one_step", one_step),
-    ("illustrate", illustrate),
-    ("teach", teach),
-]:
-    builder.add_node(name, fn)
+builder.add_node("plan", plan)
+builder.add_node("illustrate", illustrate)
+builder.add_node("teach", teach)
 builder.add_edge(START, "plan")
 builder.add_conditional_edges(
     "plan",
-    lambda s: s["mode"],
-    {
-        "pause": "pause",
-        "clarify": "one_step",
-        "hint": "one_step",
-        "demo": "illustrate",
-        "explain": "teach",
-        "explore": "teach",
-        "discuss": "teach",
-    },
+    lambda s: "illustrate" if s["teaching_plan"].demo_goal else "teach",
+    ["illustrate", "teach"],
 )
-builder.add_conditional_edges("teach", lambda s: "illustrate" if s.get("goal") else END)
-for end in ("pause", "one_step", "illustrate"):
-    builder.add_edge(end, END)
+builder.add_edge("illustrate", "teach")
+builder.add_edge("teach", END)
 graph = builder.compile()

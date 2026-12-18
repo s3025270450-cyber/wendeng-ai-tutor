@@ -160,6 +160,10 @@ SCENE_PROMPT = POLICY["scene"]
 PRESETS = json.loads((ROOT / "teaching/examples/scenes.json").read_text(encoding="utf-8"))
 
 
+class SceneUnavailable(llm.ModelError):
+    """An unsupported or invalid scene still allows a text response."""
+
+
 async def generate(request, context, key, model, previous=None):
     data = dict(request=request, context=context, previous=previous)
     messages = [
@@ -177,7 +181,7 @@ async def generate(request, context, key, model, previous=None):
                 and isinstance(raw.get("clarify"), str)
                 and raw["clarify"].strip()
             ):
-                raise llm.ModelError(raw["clarify"].strip()[:170])
+                raise SceneUnavailable(raw["clarify"].strip()[:170])
             encode(raw)
             return raw
         except (ValueError, TypeError, RecursionError, OverflowError) as exc:
@@ -190,7 +194,7 @@ async def generate(request, context, key, model, previous=None):
                     {"role": "assistant", "content": content[:11000] or "{}"},
                     {"role": "user", "content": "请修复后重新生成完整 JSON。校验提示 " + detail},
                 ]
-    raise llm.ModelError("这次演示没有通过格式校验。请简化要展示的过程，或改用内置示例。")
+    raise SceneUnavailable("这次演示没有通过格式校验。请简化要展示的过程，或改用内置示例。")
 
 
 def match_preset(question, lesson=""):
