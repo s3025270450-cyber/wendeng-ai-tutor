@@ -1,0 +1,154 @@
+"""Durable classroom, conversation tree and explicitly saved preferences."""
+
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from sqlalchemy import Boolean, ForeignKey, String, Text, create_engine, event, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "data"
+DATA.mkdir(exist_ok=True)
+URL = os.getenv("WENDENG_DATABASE_URL") or f"sqlite:///{(DATA / 'wendeng.db').as_posix()}"
+engine = create_engine(URL, pool_pre_ping=True)
+if engine.dialect.name == "sqlite":
+
+    @event.listens_for(engine, "connect")
+    def sqlite_setup(connection, _record):
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("PRAGMA busy_timeout=5000")
+        connection.execute("PRAGMA journal_mode=WAL")
+
+
+DB = sessionmaker(engine, expire_on_commit=False)
+
+
+def uid():
+    return uuid4().hex
+
+
+def now():
+    return datetime.now(UTC).isoformat()
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Entity(Base):
+    __abstract__ = True
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=uid)
+    created: Mapped[str] = mapped_column(default=now)
+
+    def as_dict(self):
+        return {c.name: getattr(self, c.name) for c in self.__table__.columns}
+
+
+class Lesson(Entity):
+    __tablename__ = "lessons"
+    title: Mapped[str]
+    subject: Mapped[str]
+    teacher: Mapped[str]
+    day: Mapped[str]
+    theme: Mapped[str]
+    topics: Mapped[str]
+    prompts: Mapped[str]
+
+
+class Material(Entity):
+    __tablename__ = "materials"
+    lesson_id: Mapped[str] = mapped_column(ForeignKey("lessons.id"), index=True)
+    title: Mapped[str]
+    content: Mapped[str] = mapped_column(Text)
+
+
+class Branch(Entity):
+    __tablename__ = "branches"
+    owner: Mapped[str] = mapped_column(index=True)
+    lesson_id: Mapped[str] = mapped_column(ForeignKey("lessons.id"))
+    conversation: Mapped[str] = mapped_column(default=uid)
+    title: Mapped[str]
+    head: Mapped[str | None]
+    forked_from: Mapped[str | None]
+    parent_branch: Mapped[str | None]
+    read_memory: Mapped[bool] = mapped_column(Boolean, default=True)
+    write_memory: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated: Mapped[str] = mapped_column(default=now)
+
+
+class Message(Entity):
+    __tablename__ = "messages"
+    owner: Mapped[str] = mapped_column(index=True)
+    lesson_id: Mapped[str] = mapped_column(ForeignKey("lessons.id"), index=True)
+    conversation: Mapped[str] = mapped_column(index=True)
+    parent_id: Mapped[str | None] = mapped_column(ForeignKey("messages.id"))
+    role: Mapped[str]
+    content: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(default="done")
+    engine: Mapped[str] = mapped_column(default="")
+    sources: Mapped[str] = mapped_column(default="")
+    topic: Mapped[str] = mapped_column(default="")
+    vote: Mapped[int] = mapped_column(default=0)
+    shared: Mapped[bool] = mapped_column(default=False)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class Demonstration(Entity):
+    __tablename__ = "demonstrations"
+    lesson_id: Mapped[str] = mapped_column(ForeignKey("lessons.id"), index=True)
+    message_id: Mapped[str | None] = mapped_column(ForeignKey("messages.id"), unique=True)
+    scene: Mapped[str] = mapped_column(Text)
+    engine: Mapped[str]
+    version: Mapped[str]
+
+
+class Preference(Entity):
+    __tablename__ = "preferences"
+    owner: Mapped[str] = mapped_column(index=True)
+    scope: Mapped[str]
+    value: Mapped[str]
+    revision: Mapped[int] = mapped_column(default=1)
+    updated: Mapped[str] = mapped_column(default=now)
+    source: Mapped[str | None]
+
+
+# A single, synthetic classroom on localhost. No login or production identity claims.
+PEOPLE = {
+    "lin": {"name": "林小满", "role": "student", "initial": "林"},
+    "xu": {"name": "许嘉禾", "role": "student", "initial": "许"},
+    "teacher": {"name": "陈老师", "role": "teacher", "initial": "陈"},
+}
+
+
+def path(db, branch):
+    """Fetch once, then walk only the selected leaf's ancestors in memory."""
+    rows = db.scalars(
+        select(Message).where(
+            Message.owner == branch.owner,
+            Message.lesson_id == branch.lesson_id,
+            Message.conversation == branch.conversation,
+        )
+    )
+    index = {row.id: row for row in rows}
+    current, result = branch.head, []
+    while current:
+        msg = index.pop(current)  # also rejects cycles or an invalid foreign head
+        result.append(msg)
+        current = msg.parent_id
+    return result[::-1]
+
+
+def initialize():
+    from samples import EXAMPLES
+
+    Base.metadata.create_all(engine)
+    with DB.begin() as db:
+        if db.scalar(select(Lesson.id).limit(1)):
+            return
+        for item in EXAMPLES:
+            lesson = Lesson(**item["course"], teacher="陈老师")
+            db.add(lesson)
+            db.flush()
+            db.add(Material(lesson_id=lesson.id, **item["source"]))

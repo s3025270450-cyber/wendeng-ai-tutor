@@ -1,0 +1,126 @@
+[
+  {
+    "text": "做个动画，让我看四个方向怎么逐渐展开，还能转动观察",
+    "mode": "demo"
+  },
+  {
+    "text": "我先自己想想",
+    "mode": "pause"
+  },
+  {
+    "text": "我还想再想一下",
+    "mode": "pause"
+  },
+  {
+    "text": "先别讲了",
+    "mode": "pause"
+  },
+  {
+    "text": "让我自己思考",
+    "mode": "pause"
+  },
+  {
+    "text": "能不能只给个提示？",
+    "mode": "hint"
+  },
+  {
+    "text": "别直接告诉我答案",
+    "mode": "hint"
+  },
+  {
+    "text": "我完全没听懂，基础太弱了",
+    "mode": "clarify"
+  },
+  {
+    "text": "我没懂为什么相邻和相对不一样",
+    "mode": "discuss"
+  },
+  {
+    "text": "我有个想法，供水能不能分用途？",
+    "mode": "explore"
+  },
+  {
+    "text": "这个步骤能做个模型演示吗？",
+    "mode": "demo"
+  },
+  {
+    "text": "把这个写成动画，显示速度变化",
+    "mode": "demo"
+  },
+  {
+    "text": "画一下切线",
+    "mode": "demo"
+  },
+  {
+    "text": "直接告诉我答案",
+    "mode": "explain"
+  },
+  {
+    "text": "不要演示，只用文字讲解",
+    "mode": "explain"
+  },
+  {
+    "text": "直接详细讲解，不用提示",
+    "mode": "explain"
+  },
+  {
+    "text": "给我看看三维立体图",
+    "mode": "demo"
+  },
+  {
+    "text": "甲烷为什么不是平面正方形？",
+    "mode": "discuss"
+  },
+  {
+    "text": "上一问先放一放，给我一个反例",
+    "mode": "discuss"
+  },
+  {
+    "text": "不用回答，我想自己再想想",
+    "mode": "pause"
+  },
+  {
+    "text": "我不想自己想了，直接讲吧",
+    "mode": "explain"
+  },
+  {
+    "text": "先别说答案，只给一个提示",
+    "mode": "hint"
+  },
+  {
+    "text": "我自己想了一个新的假设",
+    "mode": "discuss"
+  },
+  {
+    "text": "能不能把雨滴下落画出来？",
+    "mode": "demo"
+  },
+  {
+    "text": "给我演示一下，先不要说结论",
+    "mode": "demo"
+  },
+  {
+    "text": "我先想想",
+    "mode": "pause"
+  },
+  {
+    "text": "让我想想",
+    "mode": "pause"
+  },
+  {
+    "text": "直接给我做个动画",
+    "mode": "demo"
+  },
+  {
+    "text": "不要再演示了",
+    "mode": "explain"
+  },
+  {
+    "text": "先别说答案，给我一点提示",
+    "mode": "hint"
+  },
+  {
+    "text": "别给我答案",
+    "mode": "hint"
+  }
+]

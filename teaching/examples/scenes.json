@@ -1,0 +1,1044 @@
+{
+  "methane": {
+    "title": "甲烷的四个方向",
+    "guide": "拖动模型旋转。把折起角从 0° 调到最右，比较两组夹角。再把两处氢换成氯，观察相邻和相对的区别。",
+    "note": "理想几何模型。折起过程用于比较假设，取代时仅标记位置，忽略真实键长和键角的变化。",
+    "dimension": 3,
+    "span": 8.6,
+    "controls": [
+      {
+        "id": "a",
+        "label": "折起角 (°)",
+        "min": 0,
+        "max": 35.26438968,
+        "value": 35.26438968,
+        "step": 0.0001
+      },
+      {
+        "id": "b",
+        "label": "取代 · 0 无 / 1 邻 / 2 对",
+        "min": 0,
+        "max": 2,
+        "value": 0,
+        "step": 1
+      }
+    ],
+    "readings": [
+      {
+        "label": "方向 1、2",
+        "value": "acos(-sin(a*pi/180)^2)*180/pi",
+        "unit": "°"
+      },
+      {
+        "label": "方向 1、3",
+        "value": "acos(-cos(2*a*pi/180))*180/pi",
+        "unit": "°"
+      }
+    ],
+    "shapes": [
+      {
+        "kind": "line",
+        "points": [
+          [
+            "3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ],
+          [
+            0,
+            "3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ]
+        ],
+        "color": "gray",
+        "width": 1.5,
+        "dashed": true,
+        "opacity": 0.62
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            "3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ],
+          [
+            "-3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ]
+        ],
+        "color": "gray",
+        "width": 1.5,
+        "dashed": true,
+        "opacity": 0.62
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            "3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ],
+          [
+            0,
+            "-3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ]
+        ],
+        "color": "gray",
+        "width": 1.5,
+        "dashed": true,
+        "opacity": 0.62
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            0,
+            "3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ],
+          [
+            "-3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ]
+        ],
+        "color": "gray",
+        "width": 1.5,
+        "dashed": true,
+        "opacity": 0.62
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            0,
+            "3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ],
+          [
+            0,
+            "-3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ]
+        ],
+        "color": "gray",
+        "width": 1.5,
+        "dashed": true,
+        "opacity": 0.62
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            "-3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ],
+          [
+            0,
+            "-3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ]
+        ],
+        "color": "gray",
+        "width": 1.5,
+        "dashed": true,
+        "opacity": 0.62
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            "3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ]
+        ],
+        "color": "green",
+        "width": 9
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            "3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ]
+        ],
+        "color": "green",
+        "width": 9
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            "-3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ]
+        ],
+        "color": "green",
+        "width": 9
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            "-3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ]
+        ],
+        "color": "green",
+        "width": 9
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "text": "C",
+        "color": "ink",
+        "radius": 0.6,
+        "visible": 1
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            "3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ]
+        ],
+        "text": "H1",
+        "color": "white",
+        "radius": 0.43,
+        "visible": "1-max(0,b)"
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            "3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ]
+        ],
+        "text": "Cl",
+        "color": "green",
+        "radius": 0.48,
+        "visible": "b"
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            0,
+            "3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ]
+        ],
+        "text": "H2",
+        "color": "white",
+        "radius": 0.43,
+        "visible": "1-max(0,1-abs(b-1))"
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            0,
+            "3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ]
+        ],
+        "text": "Cl",
+        "color": "green",
+        "radius": 0.48,
+        "visible": "1-abs(b-1)"
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            "-3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ]
+        ],
+        "text": "H3",
+        "color": "white",
+        "radius": 0.43,
+        "visible": "1-max(0,b-1)"
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            "-3*cos(a*pi/180)",
+            0,
+            "3*sin(a*pi/180)"
+          ]
+        ],
+        "text": "Cl",
+        "color": "green",
+        "radius": 0.48,
+        "visible": "b-1"
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            0,
+            "-3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ]
+        ],
+        "text": "H4",
+        "color": "white",
+        "radius": 0.43,
+        "visible": "1-max(0,0)"
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            0,
+            "-3*cos(a*pi/180)",
+            "-3*sin(a*pi/180)"
+          ]
+        ],
+        "text": "Cl",
+        "color": "green",
+        "radius": 0.48,
+        "visible": 0
+      }
+    ]
+  },
+  "waves": {
+    "title": "两列波相遇时",
+    "guide": "按播放，观察两列波的叠加。把相位差调到 180°，再看原点处的位移。",
+    "note": "相同频率、波长和振幅的两列简谐波反向传播。上下两条虚线分开显示分量，中间为叠加结果。",
+    "duration": 6,
+    "span": 9,
+    "controls": [
+      {
+        "id": "a",
+        "label": "相位差 (°)",
+        "min": 0,
+        "max": 360,
+        "value": 0,
+        "step": 5
+      },
+      {
+        "id": "b",
+        "label": "振幅",
+        "min": 0.2,
+        "max": 1,
+        "value": 0.85,
+        "step": 0.05
+      }
+    ],
+    "readings": [
+      {
+        "label": "原点总位移",
+        "value": "b*(sin(-4*pi*p)+sin(4*pi*p+a*pi/180))",
+        "unit": ""
+      }
+    ],
+    "shapes": [
+      {
+        "kind": "line",
+        "points": [
+          [
+            -4.7,
+            -3
+          ],
+          [
+            4.7,
+            -3
+          ]
+        ],
+        "color": "gray",
+        "width": 1
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            -4.7,
+            0
+          ],
+          [
+            4.7,
+            0
+          ]
+        ],
+        "color": "gray",
+        "width": 1
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            -4.7,
+            3
+          ],
+          [
+            4.7,
+            3
+          ]
+        ],
+        "color": "gray",
+        "width": 1
+      },
+      {
+        "kind": "curve",
+        "points": [
+          [
+            "u",
+            "3+b*sin(2*u-4*pi*p)",
+            0
+          ]
+        ],
+        "color": "blue",
+        "width": 2,
+        "start": -4.6,
+        "end": 4.6,
+        "dashed": true
+      },
+      {
+        "kind": "curve",
+        "points": [
+          [
+            "u",
+            "-3+b*sin(2*u+4*pi*p+a*pi/180)",
+            0
+          ]
+        ],
+        "color": "gold",
+        "width": 2,
+        "start": -4.6,
+        "end": 4.6,
+        "dashed": true
+      },
+      {
+        "kind": "curve",
+        "points": [
+          [
+            "u",
+            "b*sin(2*u-4*pi*p)+b*sin(2*u+4*pi*p+a*pi/180)",
+            0
+          ]
+        ],
+        "color": "green",
+        "width": 3.5,
+        "start": -4.6,
+        "end": 4.6
+      },
+      {
+        "kind": "label",
+        "points": [
+          [
+            -3.7,
+            4.1
+          ]
+        ],
+        "color": "blue",
+        "width": 2,
+        "text": "向右 →"
+      },
+      {
+        "kind": "label",
+        "points": [
+          [
+            -3.7,
+            -1.85
+          ]
+        ],
+        "color": "gold",
+        "width": 2,
+        "text": "← 向左"
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            0,
+            "b*(sin(-4*pi*p)+sin(4*pi*p+a*pi/180))",
+            0
+          ]
+        ],
+        "text": "",
+        "color": "green",
+        "radius": 0.135,
+        "visible": 1
+      }
+    ]
+  },
+  "derivative": {
+    "title": "割线如何逼近切线",
+    "guide": "按播放让 Q 靠近 P，再改变 P 的横坐标。比较橙色割线与绿色切线的斜率。",
+    "note": "函数 y = x²。两点间距保持为正，末帧显示逼近值，切线斜率取极限。",
+    "axes": true,
+    "duration": 7,
+    "span": 9,
+    "controls": [
+      {
+        "id": "a",
+        "label": "P 的横坐标",
+        "min": -1.6,
+        "max": 1,
+        "value": 0.25,
+        "step": 0.05
+      },
+      {
+        "id": "b",
+        "label": "初始间距",
+        "min": 0.2,
+        "max": 1,
+        "value": 1,
+        "step": 0.05
+      }
+    ],
+    "readings": [
+      {
+        "label": "割线斜率",
+        "value": "2*a+b*(1-0.99*p)",
+        "unit": ""
+      },
+      {
+        "label": "切线斜率",
+        "value": "2*a",
+        "unit": ""
+      }
+    ],
+    "shapes": [
+      {
+        "kind": "curve",
+        "points": [
+          [
+            "u",
+            "u^2",
+            0
+          ]
+        ],
+        "color": "ink",
+        "width": 3,
+        "start": -2.1,
+        "end": 2.1
+      },
+      {
+        "kind": "curve",
+        "points": [
+          [
+            "u",
+            "a^2+2*a*(u-a)",
+            0
+          ]
+        ],
+        "color": "green",
+        "width": 3,
+        "start": -4,
+        "end": 4
+      },
+      {
+        "kind": "curve",
+        "points": [
+          [
+            "u",
+            "a^2+(2*a+b*(1-0.99*p))*(u-a)",
+            0
+          ]
+        ],
+        "color": "gold",
+        "width": 3,
+        "start": -4,
+        "end": 4,
+        "dashed": true
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            "a",
+            "a^2",
+            0
+          ]
+        ],
+        "text": "P",
+        "color": "green",
+        "radius": 0.12,
+        "visible": 1
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            "a+b*(1-0.99*p)",
+            "(a+b*(1-0.99*p))^2",
+            0
+          ]
+        ],
+        "text": "Q",
+        "color": "gold",
+        "radius": 0.12,
+        "visible": 1
+      },
+      {
+        "kind": "label",
+        "points": [
+          [
+            -2.7,
+            3.6
+          ]
+        ],
+        "color": "ink",
+        "width": 2,
+        "text": "y = x²"
+      }
+    ]
+  },
+  "geometry": {
+    "title": "正方体的水平截面",
+    "guide": "旋转立体图形，拖动截面高度。试从正上方看，截面的大小会改变吗？",
+    "note": "正方体棱长为 4。截面平行于底面，虚线为体对角线。",
+    "dimension": 3,
+    "span": 9,
+    "controls": [
+      {
+        "id": "h",
+        "label": "截面高度",
+        "min": 0,
+        "max": 4,
+        "value": 2.5,
+        "step": 0.1
+      }
+    ],
+    "readings": [
+      {
+        "label": "截面面积",
+        "value": 16,
+        "unit": ""
+      },
+      {
+        "label": "下方体积",
+        "value": "16*h",
+        "unit": ""
+      }
+    ],
+    "shapes": [
+      {
+        "kind": "line",
+        "points": [
+          [
+            -2,
+            -2,
+            -2
+          ],
+          [
+            -2,
+            2,
+            -2
+          ]
+        ],
+        "color": "ink",
+        "width": 2.5
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            2,
+            -2,
+            -2
+          ],
+          [
+            2,
+            2,
+            -2
+          ]
+        ],
+        "color": "ink",
+        "width": 2.5
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            2,
+            -2,
+            2
+          ],
+          [
+            2,
+            2,
+            2
+          ]
+        ],
+        "color": "ink",
+        "width": 2.5
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            -2,
+            -2,
+            2
+          ],
+          [
+            -2,
+            2,
+            2
+          ]
+        ],
+        "color": "ink",
+        "width": 2.5
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            -2,
+            -2,
+            -2
+          ],
+          [
+            2,
+            -2,
+            -2
+          ],
+          [
+            2,
+            -2,
+            2
+          ],
+          [
+            -2,
+            -2,
+            2
+          ],
+          [
+            -2,
+            -2,
+            -2
+          ]
+        ],
+        "color": "ink",
+        "width": 2.5
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            -2,
+            2,
+            -2
+          ],
+          [
+            2,
+            2,
+            -2
+          ],
+          [
+            2,
+            2,
+            2
+          ],
+          [
+            -2,
+            2,
+            2
+          ],
+          [
+            -2,
+            2,
+            -2
+          ]
+        ],
+        "color": "ink",
+        "width": 2.5
+      },
+      {
+        "kind": "polygon",
+        "points": [
+          [
+            -2,
+            "h-2",
+            -2
+          ],
+          [
+            2,
+            "h-2",
+            -2
+          ],
+          [
+            2,
+            "h-2",
+            2
+          ],
+          [
+            -2,
+            "h-2",
+            2
+          ]
+        ],
+        "color": "green",
+        "width": 2.7,
+        "opacity": 0.72
+      },
+      {
+        "kind": "line",
+        "points": [
+          [
+            -2,
+            -2,
+            -2
+          ],
+          [
+            2,
+            2,
+            2
+          ]
+        ],
+        "color": "gold",
+        "width": 2.3,
+        "dashed": true
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            0,
+            "h-2",
+            0
+          ]
+        ],
+        "text": "",
+        "color": "green",
+        "radius": 0.12,
+        "visible": 1
+      }
+    ]
+  },
+  "momentum": {
+    "title": "一维碰撞与动量",
+    "guide": "观察相同质量的两个球碰撞。调节恢复系数，比较碰撞前后的总动量和总动能。",
+    "note": "每球质量 1 kg，初速度分别为 1 m/s、0，水平方向无外力，碰撞过程理想化为瞬时。",
+    "duration": 6,
+    "span": 9,
+    "controls": [
+      {
+        "id": "e",
+        "label": "恢复系数",
+        "min": 0,
+        "max": 1,
+        "value": 1,
+        "step": 0.05
+      }
+    ],
+    "readings": [
+      {
+        "label": "总动量",
+        "value": 1,
+        "unit": " kg·m/s"
+      },
+      {
+        "label": "总动能",
+        "value": "0.5-(1-e^2)*min(1,floor(t/3))/4",
+        "unit": " J"
+      }
+    ],
+    "shapes": [
+      {
+        "kind": "line",
+        "points": [
+          [
+            -4,
+            -0.43
+          ],
+          [
+            4,
+            -0.43
+          ]
+        ],
+        "color": "gray",
+        "width": 2
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            "-.43+min(t-3,0)+max(t-3,0)*(1-e)/2",
+            0,
+            0
+          ]
+        ],
+        "text": "A",
+        "color": "blue",
+        "radius": 0.43,
+        "visible": 1
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            ".43+max(t-3,0)*(1+e)/2",
+            0,
+            0
+          ]
+        ],
+        "text": "B",
+        "color": "gold",
+        "radius": 0.43,
+        "visible": 1
+      },
+      {
+        "kind": "label",
+        "points": [
+          [
+            -2,
+            2
+          ]
+        ],
+        "color": "blue",
+        "width": 2,
+        "text": "A 初速度 1 m/s"
+      },
+      {
+        "kind": "label",
+        "points": [
+          [
+            2,
+            2
+          ]
+        ],
+        "color": "gold",
+        "width": 2,
+        "text": "B 初始静止"
+      }
+    ]
+  },
+  "orbit": {
+    "title": "日、地、月的相对运动",
+    "dimension": 3,
+    "duration": 18,
+    "span": 10,
+    "guide": "播放后旋转视角，观察月球随地球公转时的空间位置。调整轨道倾角，可以从侧面看出什么？",
+    "note": "圆轨道教学示意，大小、距离、周期比例均已夸张。倾角为演示参数。",
+    "controls": [
+      {
+        "id": "a",
+        "label": "月球轨道倾角 (°)",
+        "min": 0,
+        "max": 60,
+        "value": 20,
+        "step": 1
+      }
+    ],
+    "shapes": [
+      {
+        "kind": "curve",
+        "points": [
+          [
+            "3.1*cos(u)",
+            0,
+            "3.1*sin(u)"
+          ]
+        ],
+        "color": "gray",
+        "width": 1.6,
+        "start": 0,
+        "end": 6.28318
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "text": "太阳",
+        "color": "gold",
+        "radius": 0.65,
+        "visible": 1
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            "3.1*cos(2*pi*p)",
+            0,
+            "3.1*sin(2*pi*p)"
+          ]
+        ],
+        "text": "地球",
+        "color": "blue",
+        "radius": 0.32,
+        "visible": 1
+      },
+      {
+        "kind": "curve",
+        "points": [
+          [
+            "3.1*cos(2*pi*p)+cos(u)",
+            "sin(u)*sin(a*pi/180)",
+            "3.1*sin(2*pi*p)+sin(u)*cos(a*pi/180)"
+          ]
+        ],
+        "color": "green",
+        "width": 1.4,
+        "start": 0,
+        "end": 6.28318
+      },
+      {
+        "kind": "ball",
+        "points": [
+          [
+            "3.1*cos(2*pi*p)+cos(12*pi*p)",
+            "sin(12*pi*p)*sin(a*pi/180)",
+            "3.1*sin(2*pi*p)+sin(12*pi*p)*cos(a*pi/180)"
+          ]
+        ],
+        "text": "月球",
+        "color": "white",
+        "radius": 0.17,
+        "visible": 1
+      }
+    ]
+  }
+}

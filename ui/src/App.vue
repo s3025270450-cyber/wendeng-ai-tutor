@@ -1,0 +1,994 @@
+<script setup lang="ts">
+import { ref, computed, nextTick, onMounted } from 'vue'
+import {
+  Lightbulb,
+  BookOpen,
+  Plus,
+  GitBranch,
+  MessageCircle,
+  Library,
+  Heart,
+  ChevronsUpDown,
+  ChevronRight,
+  Menu,
+  X,
+  FileText,
+  ArrowUp,
+  ArrowUpRight,
+  ThumbsUp,
+  ThumbsDown,
+  Pencil,
+  Trash2,
+  Sparkles,
+  Settings2,
+  Check,
+  MessageSquareShare,
+  Upload,
+  RefreshCw,
+  GraduationCap,
+  ChartNoAxesColumn,
+  Copy,
+  FlaskConical,
+  Atom,
+  ChartSpline,
+  NotebookPen,
+} from '@lucide/vue'
+import { locked, notice, alertUser, api, ask, fail } from './api'
+import RichText from './RichText.vue'
+import type { Home, Lesson, Doc, Branch, Turn, Pref, Report, RecordQA } from './api'
+import Art from './Art.vue'
+import TeacherStudio from './TeacherStudio.vue'
+import Player from './studio/Player.vue'
+import { guideFor } from './studio/playback'
+import { Presentation, KeyRound, LogOut } from '@lucide/vue'
+const relay = location.hostname.endsWith('.lhr.life') ? 'localhost.run' : 'Cloudflare'
+const code = ref(''),
+  intent = ref('auto'),
+  progress = ref(''),
+  demoMessage = ref(''),
+  signing = ref(false)
+function toggleDemo() {
+  intent.value = intent.value === 'demo' ? 'auto' : 'demo'
+  input.value?.focus()
+}
+function resetComposer() {
+  draft.value = ''
+  demoMessage.value = ''
+  intent.value = 'auto'
+}
+function discuss(id: string, text: string) {
+  if (busy.value) return
+  demoMessage.value = id
+  draft.value = (text + draft.value).slice(0, 4000)
+  intent.value = 'auto'
+  input.value?.focus()
+}
+async function enter() {
+  if (!code.value.trim() || signing.value) return
+  signing.value = true
+  try {
+    await api('/enter', 'POST', { code: code.value })
+    code.value = ''
+    locked.value = false
+    notice.value = ''
+    await start()
+  } catch (e) {
+    fail(e)
+  } finally {
+    signing.value = false
+  }
+}
+async function leave() {
+  await api('/leave', 'POST')
+  location.reload()
+}
+
+const home = ref<Home>(),
+  course = ref<Lesson>(),
+  files = ref<Doc[]>([]),
+  branches = ref<Branch[]>([]),
+  active = ref<Branch>(),
+  turns = ref<Turn[]>([])
+const teacher = computed(() => home.value?.me === 'teacher')
+const person = computed(() => home.value?.people[home.value?.me])
+const report = ref<Report>(),
+  memory = ref<Pref[]>([])
+const modal = ref(''),
+  menu = ref(false),
+  busy = ref(false),
+  loading = ref(false),
+  draft = ref(''),
+  stream = ref(''),
+  engine = ref('')
+const input = ref<HTMLTextAreaElement>(),
+  scroller = ref<HTMLElement>(),
+  modalTitle = ref(''),
+  name = ref(''),
+  target = ref(''),
+  source = ref(''),
+  doc = ref<Doc>()
+const sharing = ref<Turn>(),
+  selected = ref<RecordQA>(),
+  note = ref(''),
+  picker = ref<HTMLInputElement>()
+const scope = ref('全部学科'),
+  content = ref(''),
+  edit = ref<Pref>(),
+  from = ref('')
+const scopes = computed(() => [
+  ...new Set(['全部学科', ...(home.value?.lessons.map((l) => l.subject) || [])]),
+])
+const today = () =>
+  new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+const fresh = () => ({ title: '', subject: '化学', day: today(), topics: '', notes: '' })
+const form = ref(fresh())
+const prompts = computed(() =>
+  course.value?.prompts
+    ? course.value.prompts.split('\n')
+    : [
+        '这一节最重要的概念是什么？',
+        '我好像没听懂，可以帮我找找困惑在哪吗？',
+        '我有个不一样的想法，想跟你讨论一下。',
+      ],
+)
+const themes: Record<string, typeof Atom> = { chem: FlaskConical, math: ChartSpline, physics: Atom }
+const open = (s: string) => {
+  modal.value = s
+  menu.value = false
+}
+const close = () => {
+  modal.value = ''
+}
+const preview = (s: string) => s.replace(/\s+/g, ' ').slice(0, 50)
+const newLine = () =>
+  nextTick(() => {
+    if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
+  })
+async function identity() {
+  home.value = await api('/home')
+  memory.value = teacher.value ? [] : await api('/preferences')
+}
+async function start() {
+  await identity()
+  if (!home.value?.version)
+    alertUser('本机服务仍是旧版，请在原窗口按 Ctrl+C，再双击 start.bat 后刷新')
+  const key = localStorage.getItem('lesson-' + home.value!.me)
+  const first = home.value!.lessons.find((l) => l.id === key) || home.value!.lessons[0]
+  if (first) await choose(first)
+}
+async function changeUser(id: string) {
+  if (busy.value) return
+  await api('/demo/' + id, 'POST')
+  close()
+  turns.value = []
+  report.value = undefined
+  resetComposer()
+  branches.value = []
+  active.value = undefined
+  await start()
+}
+async function refreshList() {
+  const list = await api('/lessons/' + course.value!.id)
+  files.value = list.materials
+  branches.value = list.branches
+  if (teacher.value) report.value = await api('/lessons/' + course.value!.id + '/report')
+}
+async function choose(l: Lesson) {
+  if (busy.value || loading.value) return
+  loading.value = true
+  try {
+    menu.value = false
+    course.value = l
+    source.value = ''
+    turns.value = []
+    active.value = undefined
+    resetComposer()
+    report.value = undefined
+    localStorage.setItem('lesson-' + home.value!.me, l.id)
+    await refreshList()
+    if (branches.value[0]) await view(branches.value[0])
+    if (scroller.value) scroller.value.scrollTop = 0
+    if (turns.value.length) {
+      await newLine()
+      revealModel()
+    }
+  } finally {
+    loading.value = false
+  }
+}
+let navigation = 0
+async function view(b: Branch) {
+  if (busy.value) return
+  const n = ++navigation
+  const d = await api('/branches/' + b.id)
+  if (n !== navigation || d.branch.lesson_id !== course.value?.id) return
+  active.value = d.branch
+  turns.value = d.messages
+  menu.value = false
+  resetComposer()
+  source.value = ''
+  await newLine()
+  revealModel()
+}
+function revealModel() {
+  const last = scroller.value?.querySelector('.chat .assistant:last-of-type .player')
+  if (last && turns.value.at(-1)?.scene) last.scrollIntoView({ block: 'start' })
+}
+async function createChat() {
+  const b = await api('/lessons/' + course.value!.id + '/branches', 'POST')
+  branches.value.unshift(b)
+  active.value = b
+  turns.value = []
+  resetComposer()
+  menu.value = false
+  await nextTick()
+  input.value?.focus()
+}
+function titleBox(m?: Turn) {
+  name.value = m ? '新思路 · ' + preview(m.content).slice(0, 14) : active.value!.title
+  target.value = m?.id || ''
+  modalTitle.value = m ? '从这里创建分支' : '修改会话名称'
+  open('name')
+}
+async function commitTitle() {
+  if (!name.value.trim()) return
+  if (target.value) {
+    const b = await api('/branches/' + active.value!.id + '/fork', 'POST', {
+      message: target.value,
+      title: name.value,
+    })
+    branches.value.unshift(b)
+    await view(b)
+    alertUser('已保留分叉点之前的消息，原会话不受影响')
+  } else await options({ title: name.value })
+  close()
+}
+async function options(data: Partial<Branch>) {
+  const b = await api('/branches/' + active.value!.id, 'PATCH', data)
+  active.value = b
+  branches.value = branches.value.map((x) => (x.id === b.id ? b : x))
+}
+async function send() {
+  if (busy.value || loading.value) return
+  if (!draft.value.trim() && intent.value === 'pause') draft.value = '我想先自己想一想。'
+  if (!draft.value.trim()) return
+  busy.value = true
+  const text = draft.value.trim()
+  const mode = intent.value,
+    related = demoMessage.value,
+    material = source.value || null
+  progress.value = mode === 'demo' ? '正在制作演示…' : '正在整理思路…'
+  let sent = false
+  try {
+    if (!active.value) await createChat()
+    resetComposer()
+    stream.value = ''
+    engine.value = ''
+    await ask(
+      active.value!.id,
+      { text, head: active.value!.head, material, intent: mode, demo_message: related || null },
+      (event) => {
+        if (event.type === 'question') {
+          sent = true
+          turns.value.push(event.item)
+          active.value!.head = event.item.id
+        }
+        if (event.type === 'model') {
+          engine.value = event.engine
+        }
+        if (event.type === 'reset') stream.value = ''
+        if (event.type === 'progress') progress.value = event.text
+        if (event.type === 'text') stream.value += event.text
+        if (event.type === 'done') {
+          turns.value.push(event.item)
+          active.value!.head = event.item.id
+          stream.value = ''
+        }
+        void newLine()
+      },
+    )
+    await refreshList()
+    active.value = branches.value.find((x) => x.id === active.value?.id)
+  } catch (e) {
+    busy.value = false
+    if (active.value) await view(active.value)
+    if (!sent) {
+      draft.value = text
+      intent.value = mode
+      demoMessage.value = related
+      source.value = material || ''
+    }
+    fail(e)
+  } finally {
+    busy.value = false
+    await newLine()
+    revealModel()
+    input.value?.focus({ preventScroll: true })
+  }
+}
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+    e.preventDefault()
+    void send()
+  }
+}
+async function mark(t: Turn, data: Partial<Turn>) {
+  Object.assign(t, await api('/messages/' + t.id, 'PATCH', data))
+  close()
+}
+function memoryForm(p?: Pref, msg?: Turn) {
+  edit.value = p
+  scope.value = p?.scope || course.value?.subject || '全部学科'
+  content.value =
+    p?.value || msg?.content.replace(/^(请)?(帮我)?记住[，,：: ]*/, '').slice(0, 240) || ''
+  from.value = msg?.id || ''
+  open('edit')
+}
+async function save() {
+  if (!content.value.trim()) return
+  const p = edit.value
+  await api('/preferences' + (p ? '/' + p.id : ''), p ? 'PUT' : 'POST', {
+    scope: scope.value,
+    value: content.value,
+    revision: p?.revision || 0,
+    source: from.value || null,
+    branch: from.value ? active.value?.id : null,
+  })
+  memory.value = await api('/preferences')
+  open('memory')
+  alertUser('学习记忆已保存')
+}
+async function erase() {
+  await api('/preferences/' + edit.value!.id, 'DELETE')
+  memory.value = await api('/preferences')
+  open('memory')
+  alertUser('已删除，后续不再注入这条记忆')
+}
+async function newLesson() {
+  const l = await api('/lessons', 'POST', {
+    ...form.value,
+    topics: form.value.topics.split(/[、,，|]/).filter(Boolean),
+  })
+  await identity()
+  await choose(l)
+  close()
+  form.value = fresh()
+  alertUser('课堂已创建，可继续添加资料')
+}
+async function upload(e: Event) {
+  const el = e.target as HTMLInputElement,
+    f = el.files?.[0]
+  if (!f) return
+  const fd = new FormData()
+  fd.append('file', f)
+  el.value = ''
+  await api('/lessons/' + course.value!.id + '/materials', 'POST', fd)
+  await refreshList()
+  alertUser('已添加资料 ' + f.name)
+}
+async function annotate() {
+  await api('/messages/' + selected.value!.id + '/note', 'PUT', { text: note.value })
+  await refreshList()
+  close()
+  alertUser('批注已保存到学生原对话')
+}
+async function copyText(text: string) {
+  await navigator.clipboard.writeText(text)
+  alertUser('已复制')
+}
+function reference() {
+  doc.value = files.value.find((x) => x.id === source.value) || files.value[0]
+  open('materials')
+}
+function showSources(m: Turn) {
+  doc.value = files.value.find((x) => x.title === m.sources.split(' | ')[0]) || files.value[0]
+  open('materials')
+}
+onMounted(async () => {
+  try {
+    await start()
+  } catch (e) {
+    if (!locked.value) fail(e)
+  }
+})
+</script>
+<template>
+  <div v-if="locked" class="entry">
+    <form class="entry-card" @submit.prevent="enter">
+      <div class="brand">
+        <i><Lightbulb /></i>问灯 <small>教师体验</small>
+      </div>
+      <h1>欢迎试用问灯</h1>
+      <p>输入邀请人单独发给你的体验码。可以切换师生视角，试试答疑、备课和课堂演示。</p>
+      <label
+        >体验码<input
+          v-model="code"
+          required
+          type="password"
+          placeholder="输入体验码"
+          maxlength="80"
+          autocomplete="off"
+      /></label>
+      <button class="primary" :disabled="!code.trim() || signing"><KeyRound />进入体验班</button>
+      <small
+        >仅使用虚构资料。体验记录保存在邀请人的电脑上。网络由 {{ relay }}
+        中转，相关提问和资料片段会发送给 DeepSeek。</small
+      >
+    </form>
+  </div>
+  <div
+    v-else
+    class="layout"
+    @keydown.esc="
+      () => {
+        close()
+        menu = false
+      }
+    "
+  >
+    <div v-if="menu" class="screen" @click="menu = false"></div>
+    <aside :class="{ reveal: menu }" v-if="home">
+      <div class="brand">
+        <i><Lightbulb /></i>问灯 <small>课堂助手</small
+        ><button class="mobile" @click="menu = false"><X /></button>
+      </div>
+      <div class="side-scroll">
+        <div class="label">
+          我的课堂 <button v-if="teacher" title="新建课堂" @click="open('lesson')"><Plus /></button>
+        </div>
+        <button
+          class="row lesson"
+          v-for="l in home.lessons"
+          :key="l.id"
+          :disabled="busy || loading"
+          :class="{ on: l.id === course?.id }"
+          @click="choose(l)"
+        >
+          <i :class="l.theme"><component :is="themes[l.theme] || BookOpen" /></i
+          ><span
+            ><b>{{ l.title }}</b
+            ><small>{{ l.subject }}　{{ l.day.slice(5).replace('-', ' / ') }}</small></span
+          >
+        </button>
+        <template v-if="!teacher">
+          <div class="label lined">
+            本课会话 <span>{{ branches.length }}</span>
+          </div>
+          <button class="new" :disabled="busy || loading" @click="createChat">
+            <Plus />新建会话
+          </button>
+          <p class="side-note" v-if="!branches.length">发出第一个问题后，会话将保存在这里。</p>
+          <button
+            v-for="b in branches"
+            :key="b.id"
+            class="row thread"
+            :class="{ on: b.id === active?.id }"
+            :disabled="busy || loading"
+            @click="view(b)"
+          >
+            <GitBranch v-if="b.parent_branch" /><MessageCircle v-else /><b :title="b.title">{{
+              b.title
+            }}</b>
+          </button>
+        </template>
+      </div>
+      <button class="row mem" v-if="!teacher" :disabled="busy" @click="open('memory')">
+        <Heart />学习记忆<small>{{ memory.length }} 条</small>
+      </button>
+      <button class="row profile" :disabled="busy || loading" @click="open('profile')">
+        <i>{{ person?.initial }}</i><span
+          ><b>{{ person?.name }}</b
+          ><small>体验班 · {{ teacher ? '教师' : '学生' }}</small></span
+        ><ChevronsUpDown />
+      </button>
+    </aside>
+    <main v-if="home && course">
+      <header>
+        <button class="mobile" aria-label="打开侧栏" @click="menu = true"><Menu /></button>
+        <div class="crumb">
+          <span>{{ teacher ? '教师空间' : '我的课堂' }}</span><ChevronRight /><b>{{
+            course.title
+          }}</b>
+        </div>
+        <button class="mode" :class="{ ok: home.configured }" @click="open('model')">
+          <i />{{ home.configured ? 'DeepSeek' : '本地演示' }}
+        </button>
+        <button class="pill" @click="reference">
+          <Library />课堂资料 <small>{{ files.length }}</small>
+        </button>
+      </header>
+      <template v-if="!teacher">
+        <section v-if="active" class="sub">
+          <GitBranch v-if="active.parent_branch" /><MessageCircle v-else />
+          <b>{{ active.title }}</b><button title="重命名" :disabled="busy" @click="titleBox()">
+            <Pencil />
+          </button>
+          <button :disabled="busy" class="right" @click="open('options')">
+            <Settings2 />会话设置
+          </button>
+        </section>
+        <div class="scroll" ref="scroller">
+          <div class="intro wrap" v-if="!turns.length && !busy">
+            <div class="cover">
+              <div>
+                <div class="tag">
+                  <span>{{ course.subject }}</span>{{ course.day.replaceAll('-', ' . ') }}
+                </div>
+                <h1>{{ course.title }}</h1>
+                <p>{{ course.teacher }}　·　{{ files.length }} 份课堂资料</p>
+              </div>
+              <Art
+                :theme="
+                  course.id === 'methane'
+                    ? 'chem'
+                    : course.theme === 'chem'
+                      ? 'general'
+                      : course.theme
+                "
+              />
+            </div>
+            <h2><Sparkles />想从哪里开始？</h2>
+            <button
+              class="idea"
+              v-for="(q, i) in prompts"
+              :key="q"
+              @click="
+                () => {
+                  draft = q
+                  input?.focus()
+                }
+              "
+            >
+              <small>0{{ i + 1 }}</small
+              ><span>{{ q }}</span
+              ><ArrowUpRight />
+            </button>
+          </div>
+          <div v-else class="chat wrap">
+            <template v-for="(m, i) in turns" :key="m.id">
+              <section :class="m.role">
+                <div v-if="m.role === 'assistant'" class="by">
+                  <i><Lightbulb /></i>问灯 <small>{{ m.engine }}</small>
+                </div>
+                <p v-if="m.role === 'user'" class="bubble">{{ m.content }}</p>
+                <div v-else-if="m.status === 'error'" class="warn">
+                  {{ m.content }}
+                  <button
+                    @click="
+                      () => {
+                        draft = turns[i - 1]?.content || ''
+                        input?.focus()
+                      }
+                    "
+                  >
+                    重新编辑
+                  </button>
+                </div>
+                <RichText
+                  v-else
+                  :text="m.scene ? guideFor(m.scene, m.content) : m.content"
+                />
+                <Player v-if="m.scene" :scene="m.scene" student @discuss="discuss(m.id, $event)" />
+                <div v-if="m.note" class="callout">
+                  <b>老师批注</b>
+                  <p>{{ m.note }}</p>
+                </div>
+                <div v-if="!busy" class="actions">
+                  <template v-if="m.role === 'assistant' && m.status === 'done'">
+                    <button
+                      :class="{ active: m.vote === 1 }"
+                      title="有帮助"
+                      @click="mark(m, { vote: m.vote === 1 ? 0 : 1 })"
+                    >
+                      <ThumbsUp />
+                    </button>
+                    <button
+                      :class="{ active: m.vote === -1 }"
+                      title="没解决"
+                      @click="mark(m, { vote: m.vote === -1 ? 0 : -1 })"
+                    >
+                      <ThumbsDown />
+                    </button>
+                    <button title="复制" @click="copyText(m.content)"><Copy /></button>
+                    <button v-if="m.sources" :title="m.sources" @click="showSources(m)">
+                      <FileText />参考资料
+                    </button>
+                    <button
+                      :class="{ active: m.shared }"
+                      @click="
+                        () => {
+                          sharing = m
+                          open('share')
+                        }
+                      "
+                    >
+                      <MessageSquareShare />{{ m.shared ? '已分享 · 撤回' : '分享给老师' }}
+                    </button>
+                  </template>
+                  <button
+                    v-else-if="m.role === 'user' && active?.write_memory"
+                    @click="memoryForm(undefined, m)"
+                  >
+                    <Heart />记为偏好
+                  </button>
+                  <button @click="titleBox(m)"><GitBranch />从这里分支</button>
+                </div>
+              </section>
+              <div v-if="m.id === active?.forked_from" class="forkline">
+                <GitBranch />从这里开始新分支
+              </div>
+            </template>
+            <section v-if="busy" class="assistant">
+              <div class="by">
+                <i><Lightbulb /></i>问灯 <small>{{ engine }}</small>
+              </div>
+              <RichText v-if="stream" :text="stream" />
+              <p v-else class="waiting">{{ progress }}</p>
+            </section>
+          </div>
+        </div>
+        <div class="bottom wrap">
+          <div class="composer">
+            <div v-if="demoMessage" class="related">
+              附上当前演示参数
+              <button aria-label="取消附带演示" @click="resetComposer"><X /></button>
+            </div>
+            <textarea
+              ref="input"
+              v-model="draft"
+              maxlength="4000"
+              rows="2"
+              :disabled="busy"
+              :placeholder="
+                intent === 'demo'
+                  ? '描述你想看的变化，例如让两列波相遇…'
+                  : intent === 'hint'
+                    ? '只提示一步，保留结论给你自己想…'
+                    : '哪一步没想通？想到什么都可以说…'
+              "
+              @keydown="onKey"
+            ></textarea>
+            <div class="bar">
+              <button :disabled="busy" aria-label="本课资料" @click="reference">
+                <BookOpen /><b>{{ files.find((f) => f.id === source)?.title || '本课资料' }}</b>
+              </button>
+              <button
+                :disabled="busy"
+                aria-label="学习记忆"
+                :class="{ muted: active && !active.read_memory }"
+                @click="open('memory')"
+              >
+                <Heart />{{ active && !active.read_memory ? '记忆已关' : '学习记忆' }}
+              </button>
+              <select
+                aria-label="本轮讲解方式"
+                :value="intent"
+                @change="intent = ($event.target as HTMLSelectElement).value"
+                :disabled="busy"
+                :class="{ chosen: intent !== 'auto' }"
+              >
+                <option value="auto">自动</option>
+                <option value="hint">只提示一步</option>
+                <option value="explain">直接讲解</option>
+                <option value="pause">先让我想</option>
+                <option value="demo" hidden>演示</option>
+              </select>
+              <button
+                class="demo-mode"
+                :class="{ chosen: intent === 'demo' }"
+                :disabled="busy"
+                @click="toggleDemo"
+                :aria-pressed="intent === 'demo'"
+              >
+                <Presentation />演示
+              </button>
+              <small>Enter 发送</small
+              ><button
+                aria-label="发送"
+                class="send"
+                :disabled="(!draft.trim() && intent !== 'pause') || busy || loading"
+                @click="send"
+              >
+                <ArrowUp />
+              </button>
+            </div>
+          </div>
+          <div class="foot">
+            {{
+              home.configured
+                ? 'AI 回答仅供参考，重要结论请与教材或老师核对'
+                : '本地演示仅提供预设回答 · 配置 DeepSeek 后可自由提问'
+            }}
+          </div>
+        </div>
+      </template>
+      <div v-else class="scroll">
+        <div class="wrap teacher" v-if="report">
+          <div class="flex">
+            <div>
+              <small>{{ course.day }}　·　{{ course.subject }}</small>
+              <h1>{{ course.title }}</h1>
+            </div>
+            <button class="primary" @click="open('lesson')"><Plus />新建课堂</button>
+          </div>
+          <TeacherStudio :key="course.id" :lesson="course" :configured="home.configured" />
+          <div class="stats">
+            <div>
+              <small>提问人数</small><strong>{{ report.students }}</strong>
+            </div>
+            <div>
+              <small>问题条数</small><strong>{{ report.questions }}</strong>
+            </div>
+            <div>
+              <small>主动分享</small><strong>{{ report.shared.length }}</strong>
+            </div>
+          </div>
+          <div class="flex">
+            <h2><ChartNoAxesColumn />本课共性困惑</h2>
+            <button @click="refreshList"><RefreshCw />刷新</button>
+          </div>
+          <p class="hint">按课堂关键词归类，每个主题按学生去重。仅反映提问情况。</p>
+          <div class="meter" v-for="t in report.topics" :key="t.name">
+            <b>{{ t.name }}</b><span
+              ><i :style="{ width: (t.count * 100) / report.students + '%' }"></i></span
+            >{{ t.count }} 人
+          </div>
+          <div v-if="!report.topics.length" class="empty">
+            学生开始提问后，这里会显示各主题的提问人数。
+          </div>
+          <h2><MessageSquareShare />学生分享的问答</h2>
+          <p class="hint">仅显示主动分享的问答，隐藏姓名。学生能在原回答下看到批注。</p>
+          <div v-if="!report.shared.length" class="empty">本节课还没有学生分享问答。</div>
+          <div class="card" v-for="item in report.shared" :key="item.id">
+            <b>{{ item.question }}</b>
+            <RichText :text="item.scene ? guideFor(item.scene, item.answer) : item.answer" />
+            <Player v-if="item.scene" :scene="item.scene" />
+            <div v-if="item.note" class="callout">{{ item.note }}</div>
+            <button
+              class="plain"
+              @click="
+                () => {
+                  selected = item
+                  note = item.note
+                  open('note')
+                }
+              "
+            >
+              <NotebookPen />{{ item.note ? '编辑批注' : '添加批注' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <div class="overlay" v-if="modal && !locked" @click.self="close" @keydown.esc="close">
+    <div class="dialog" role="dialog" aria-modal="true">
+      <button class="dismiss" aria-label="关闭" @click="close"><X /></button>
+      <template v-if="modal === 'profile' && home">
+        <h2><GraduationCap />切换体验身份</h2>
+        <p class="hint">体验班的三个虚拟身份可以自由切换，请勿输入真实学生信息。</p>
+        <button
+          v-for="(p, id) in home.people"
+          :key="id"
+          class="choice"
+          @click="changeUser(String(id))"
+        >
+          <i>{{ p.initial }}</i>{{ p.name }} · {{ p.role === 'teacher' ? '教师' : '学生'
+          }}<Check v-if="id === home.me" />
+        </button>
+        <button v-if="home.invited" class="choice" @click="leave"><LogOut />退出体验</button>
+      </template>
+      <template v-if="modal === 'model'">
+        <h2><Lightbulb />{{ home?.model }}</h2>
+        <p v-if="home?.invited">本次模型调用由邀请人提供。请勿输入私人信息或真实学生资料。</p>
+        <p v-else>
+          本地演示使用内置问答。将密钥填入项目根目录 .env 的 DEEPSEEK_API_KEY
+          后保存，下一次提问自动读取。
+        </p>
+        <p class="hint">
+          启用后，当前问题、相关课堂资料、当前分支的对话和允许读取的偏好将发往
+          DeepSeek。请勿填写私密信息。
+        </p>
+        <button
+          class="primary"
+          @click="
+            () => {
+              identity()
+              close()
+            }
+          "
+        >
+          刷新配置
+        </button>
+      </template>
+      <form v-if="modal === 'name'" @submit.prevent="commitTitle">
+        <h2>{{ modalTitle }}</h2>
+        <p v-if="target" class="hint">新分支保留所选消息及之前的内容，你仍能回到原来的会话。</p>
+        <input aria-label="会话名称" v-model="name" maxlength="50" required /><button
+          class="primary"
+          :disabled="!name.trim()"
+        >
+          确定
+        </button>
+      </form>
+      <template v-if="modal === 'options' && active"
+        ><h2>会话设置</h2>
+        <p class="hint">仅作用于当前分支，原始聊天记录仍会保留。</p>
+        <label class="toggle"
+          ><input
+            type="checkbox"
+            :checked="active.read_memory"
+            @change="options({ read_memory: !active.read_memory })"
+          />回答时使用已保存的偏好</label
+        >
+        <label class="toggle"
+          ><input
+            type="checkbox"
+            :checked="active.write_memory"
+            @change="options({ write_memory: !active.write_memory })"
+          />允许从本分支添加学习记忆</label
+        >
+        <p class="hint">不会自动生成记忆。你仍然可以独立管理个人偏好。</p>
+      </template>
+      <template v-if="modal === 'memory'">
+        <h2><Heart />学习记忆</h2>
+        <p class="hint">这里仅保留你主动保存的偏好，教师端无法查看。修改或删除后，下次提问生效。</p>
+        <div class="empty" v-if="!memory.length">
+          还没有学习记忆<br />例如「讲公式时，先解释它是怎么推导出来的」。
+        </div>
+        <div class="card" v-for="p in memory" :key="p.id">
+          <small>{{ p.scope }}</small>
+          <p>{{ p.value }}</p>
+          <div class="actions">
+            <button @click="memoryForm(p)"><Pencil />编辑</button
+            ><button
+              @click="
+                () => {
+                  edit = p
+                  open('remove')
+                }
+              "
+            >
+              <Trash2 />删除
+            </button>
+          </div>
+        </div>
+        <div class="flex">
+          <small>{{ memory.length }} / 10 条</small
+          ><button class="primary" :disabled="memory.length >= 10" @click="memoryForm()">
+            <Plus />添加记忆
+          </button>
+        </div>
+      </template>
+      <form v-if="modal === 'edit'" @submit.prevent="save">
+        <h2>{{ edit ? '修改记忆' : '添加记忆' }}</h2>
+        <label
+          >适用范围<select v-model="scope">
+            <option v-for="s in scopes" :key="s">{{ s }}</option>
+          </select></label
+        ><label
+          >学习偏好<textarea
+            rows="4"
+            maxlength="240"
+            v-model="content"
+            required
+            placeholder="如，先给我一个提示，让我自己尝试。"
+          ></textarea></label
+        ><button class="primary" :disabled="!content.trim()">保存记忆</button>
+      </form>
+      <template v-if="modal === 'remove'"
+        ><h2>删除这条记忆？</h2>
+        <p>{{ edit?.value }}</p>
+        <p class="hint">删除后不能恢复。此前会话里写过的原话仍保留。</p>
+        <div class="flex">
+          <button @click="open('memory')">取消</button
+          ><button class="danger" @click="erase">确认删除</button>
+        </div></template
+      >
+      <template v-if="modal === 'share' && sharing"
+        ><h2>{{ sharing.shared ? '撤回这条分享？' : '分享这条问答给老师？' }}</h2>
+        <p>
+          {{
+            sharing.shared
+              ? '教师将无法再从报告中查看这条问答。已有的批注仍会留在你的会话中。'
+              : '老师可以看到这条问题、回答和附带的演示并添加批注。系统隐藏姓名，原文仍可能包含个人信息。其他会话内容不会一起发送。'
+          }}
+        </p>
+        <div class="flex">
+          <button @click="close">取消</button
+          ><button class="primary" @click="mark(sharing, { shared: !sharing.shared })">
+            {{ sharing.shared ? '确认撤回' : '确认分享' }}
+          </button>
+        </div>
+      </template>
+      <template v-if="modal === 'materials'">
+        <h2><Library />课堂资料</h2>
+        <p class="hint">
+          {{ course?.title }} ·
+          {{
+            teacher
+              ? '支持文字版 PDF、TXT、MD，单个文件最大 8 MB。学生可以查看全文。'
+              : '默认从本课资料选取相关段落，也可指定一份资料。'
+          }}
+        </p>
+        <button v-if="teacher" class="primary" @click="picker?.click()"><Upload />添加资料</button
+        ><input hidden ref="picker" type="file" accept=".pdf,.txt,.md" @change="upload" />
+        <p class="empty" v-if="!files.length">这节课还没有上传资料。</p>
+        <button
+          class="choice"
+          v-for="file in files"
+          :key="file.id"
+          @click="doc = file"
+          :class="{ selected: doc?.id === file.id }"
+        >
+          <FileText /><b>{{ file.title }}</b
+          ><ChevronRight />
+        </button>
+        <div v-if="doc" class="paper">{{ doc.content }}</div>
+        <div class="flex" v-if="!teacher && doc">
+          <button
+            @click="
+              () => {
+                source = ''
+                close()
+              }
+            "
+          >
+            使用全部资料</button
+          ><button
+            class="primary"
+            @click="
+              () => {
+                source = doc!.id
+                close()
+              }
+            "
+          >
+            只参考这份
+          </button>
+        </div>
+      </template>
+      <form v-if="modal === 'lesson'" @submit.prevent="newLesson">
+        <h2>新建课堂</h2>
+        <label
+          >课堂名称<input
+            v-model="form.title"
+            maxlength="80"
+            required
+            placeholder="如，化学平衡常数"
+        /></label>
+        <div class="duo">
+          <label>学科<input v-model="form.subject" maxlength="15" required /></label
+          ><label>上课日期<input type="date" v-model="form.day" required /></label>
+        </div>
+        <label
+          >关键词（可选）<input
+            v-model="form.topics"
+            placeholder="用逗号分隔，用于共性困惑归类" /></label
+        ><label
+          >课堂笔记（可选）<textarea
+            v-model="form.notes"
+            rows="4"
+            placeholder="也可以在创建后上传资料"
+          ></textarea></label
+        ><button class="primary" :disabled="!form.title.trim() || !form.subject.trim()">
+          发布到体验班
+        </button>
+      </form>
+      <form v-if="modal === 'note'" @submit.prevent="annotate">
+        <h2>教师批注</h2>
+        <p>{{ selected?.question }}</p>
+        <textarea
+          v-model="note"
+          maxlength="1200"
+          rows="5"
+          placeholder="补充学生提出的问题，或纠正回答中的错误"
+        ></textarea
+        ><button class="primary">保存批注</button>
+      </form>
+    </div>
+  </div>
+  <div class="notice" v-if="notice" role="status">
+    {{ notice }} <button @click="notice = ''"><X /></button>
+  </div>
+</template>
