@@ -21,3 +21,4 @@ tools/*.download
 .workbuddy/
 /dist/
 ui/review/
+ui/.layout-tests/
