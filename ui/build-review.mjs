@@ -24,7 +24,7 @@ if (output.length !== 2 || !script || !css) throw Error('评审页包含未打�
 // The classroom CSP requires a separate, same-origin script. File mode stays self-contained.
 const page = (embedded) => [
   '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">',
-  '<meta name="viewport" content="width=device-width,initial-scale=1">',
+  '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">',
   "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src " +
     (embedded ? "'self'" : "'unsafe-inline'") +
     "; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'\">",

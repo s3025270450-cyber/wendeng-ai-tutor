@@ -40,9 +40,10 @@ export default class Overview {
     const count = i => rows.filter(row => row.state === i).length
     const totals = [2, 1, 0, 3].map(i => labels[i] + ' ' + count(i)).join('　')
     console.log('\n问灯浏览器实测　' + totals + '\n离线报告　ui/.layout-tests/summary.html')
+    const build = process.env.WENDENG_LAYOUT_DIST === '1' ? '正式前端产物 ui/dist' : '隔离构建'
     const doc = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-      '<title>问灯 · 浏览器适配基线</title><style>' +
+      '<title>问灯 · 跨设备回归报告</title><style>' +
       'body{font:16px/1.6 system-ui,sans-serif;color:#173b33;background:#f4f8f5;margin:3vw auto;padding:0 4vw;max-width:1040px}' +
       'h1{font-size:1.6rem;margin-bottom:0}p{color:#49635c;overflow-wrap:anywhere}strong{color:#0d6a55}' +
       'details{background:white;border:1px solid #dae7df;border-radius:12px;margin:9px 0;padding:14px}' +
@@ -51,8 +52,8 @@ export default class Overview {
       '.photos{display:flex;gap:12px;flex-wrap:wrap}figure{margin:12px 0;max-width:100%}' +
       'img{display:block;max-width:100%;max-height:600px;border:1px solid #eee;box-sizing:border-box}' +
       '.table{overflow:auto}table{width:100%;white-space:nowrap;font-size:.9rem;text-align:left}' +
-      'th,td{padding:4px 8px}th{background:#ecf5f0}</style><main><h1>问灯 · 浏览器适配基线</h1>' +
-      '<p>' + escape(new Date().toLocaleString('zh-CN')) + '　按浏览器和用例分别计数</p><strong>' + totals +
+      'th,td{padding:4px 8px}th{background:#ecf5f0}</style><main><h1>问灯 · 跨设备回归报告</h1>' +
+      '<p>' + escape(new Date().toLocaleString('zh-CN')) + '　' + build + ' · 按浏览器和用例分别计数</p><strong>' + totals +
       '</strong><p>展开查看截图和测量值，单位为 CSS 像素。已复现表示已知缺陷仍存在。测试使用虚构课堂。' +
       '窗口变化与字号压力测试无法代替真机键盘、微信内置浏览器和系统大字验证。</p>' +
       rows.map(r => r.html).join('') + '</main></html>'

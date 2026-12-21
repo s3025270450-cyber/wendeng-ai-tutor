@@ -1,0 +1,17 @@
+/* Common reading and interaction sizes for the classroom and standalone review. */
+:root {
+  font-size: var(--reading-scale, 100%);
+  --body: 1rem;
+  --label: .875rem;
+  --caption: .8125rem;
+  --input: max(16px, 1rem);
+  --touch: 44px;
+  --safe-start: env(safe-area-inset-left, 0px);
+  --safe-end: env(safe-area-inset-right, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+.rich .katex-display, .rich table { max-width: 100%; overflow-x: auto; padding-block: .25em }
+.rich table { display: block }
+.rich .katex-display > .katex { min-width: max-content }
+.rich p > .katex { max-width: 100%; display: inline-block; overflow-x: auto; vertical-align: middle }

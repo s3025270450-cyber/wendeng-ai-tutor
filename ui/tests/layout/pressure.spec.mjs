@@ -66,3 +66,75 @@ for (const [width, height, scale] of [[390, 320, 1.5], [320, 568, 2]]) {
     expect(room.count(chat)).toBe(1)
   })
 }
+
+test('T05 带资料和讲解方式的工作区，500 组容器宽高与根字号组合', async ({ page, room }, info) => {
+  await resize(page, 1600, 980)
+  room.history(1)
+  await room.open()
+  await input(page).fill('这是我准备提出的问题')
+  await page.getByLabel('本课资料', { exact: true }).click()
+  await page.getByText('只参考这份').click()
+  await page.locator('.bar select').selectOption('guided')
+  // Resize the component itself. This covers desktop split panes independently
+  // of viewport media queries, without emulating a device or changing browser zoom.
+  const result = await page.evaluate(() => {
+    const errors = []
+    const layout = document.querySelector('.layout')
+    const primary = document.querySelector('.send')
+    const nodes = document.querySelectorAll('header,.bar,.context-chips,main,.composer,.scroll,.sub,.bottom')
+    const widths = [320, 340, 360, 375, 390, 405, 430, 460, 500, 550, 600, 640, 720,
+      760, 844, 880, 912, 913, 932, 1000, 1100, 1200, 1280, 1400, 1500]
+    const sizes = [16, 18.4, 20.8, 24, 32]
+    const heights = [265, 390, 568, 844]
+    let total = 0
+    for (const size of sizes) {
+      document.documentElement.style.fontSize = size + 'px'
+      for (const width of widths) {
+        for (const height of heights) {
+          layout.style.width = width + 'px'
+          layout.style.height = height + 'px'
+          total++
+          const overflow = Array.from(nodes).filter(el => el.scrollWidth > el.clientWidth + 1)
+            .map(el => el.className || el.tagName)
+          const box = primary.getBoundingClientRect()
+          if (overflow.length || box.bottom > height + 1 || box.right > width + 1 || box.width < 44 ||
+              !primary.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)))
+            errors.push({ size, width, height, overflow, bottom: box.bottom, right: box.right })
+        }
+      }
+    }
+    layout.style.removeProperty('width')
+    layout.style.removeProperty('height')
+    document.documentElement.style.removeProperty('font-size')
+    return { widths, heights, sizes, total, errors }
+  })
+  await info.attach('containers.json', { body: Buffer.from(JSON.stringify(result)), contentType: 'application/json' })
+  expect(result.total).toBe(500)
+  expect(result.errors).toEqual([])
+  await expect(input(page)).toHaveValue('这是我准备提出的问题')
+  await expect(page.locator('.bar select')).toHaveValue('guided')
+  await expect(page.getByLabel('取消指定资料')).toBeVisible()
+  expect(room.count(chat)).toBe(0)
+})
+
+test('T03 无可视区接口时，带安全边距的横屏仍能输入和发送', async ({ page, room }) => {
+  await page.addInitScript(() => Object.defineProperty(window, 'visualViewport', { value: null }))
+  await resize(page, 844, 320)
+  await room.open()
+  await page.evaluate(() => {
+    const style = document.documentElement.style
+    style.setProperty('--safe-start', '44px')
+    style.setProperty('--safe-end', '44px')
+    style.setProperty('--safe-bottom', '21px')
+    style.setProperty('--reading-scale', '150%')
+  })
+  await input(page).fill('横屏模拟输入')
+  const m = await room.capture('横屏安全区域')
+  assertComposer(m)
+  expect(m.send.right).toBeLessThanOrEqual(800)
+  expect(m.send.bottom).toBeLessThanOrEqual(299)
+  expect(m.input.left).toBeGreaterThanOrEqual(44)
+  await send(page).click()
+  await expect(input(page)).toBeEditable()
+  expect(room.count(chat)).toBe(1)
+})

@@ -538,6 +538,10 @@ onMounted(async () => {
           <button class="new" :disabled="busy || loading" @click="createChat()">
             <Plus />新建会话
           </button>
+          <div v-if="active" class="branch-tools">
+            <button :disabled="busy || loading" @click="titleBox()"><Pencil />重命名</button>
+            <button :disabled="busy || loading" @click="open('options')"><Settings2 />会话设置</button>
+          </div>
           <p class="side-note" v-if="!branches.length">发出第一个问题后，会话将保存在这里。</p>
           <button
             v-for="b in branches"

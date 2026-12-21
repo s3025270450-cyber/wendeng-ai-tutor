@@ -4,7 +4,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { extname } from 'node:path'
 
 // Only the dedicated build is served. There is no fallback to FastAPI or to a proxy.
-const site = new URL('../../.layout-tests/site/', import.meta.url)
+const review = new URL('../../.layout-tests/site/', import.meta.url)
+const site = process.env.WENDENG_LAYOUT_DIST === '1' ? new URL('../../dist/', import.meta.url) : review
 let files
 const types = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
@@ -43,8 +44,12 @@ const turn = (id, role, content) => ({
 
 // A gate lets the browser finish scrolling or changing orientation between actual SSE chunks.
 export async function classroom() {
-  files ??= new Map(['index.html', ...readdirSync(new URL('assets/', site)).map(x => 'assets/' + x)]
-    .map(path => ['/' + path, readFileSync(new URL(path, site))]))
+  files ??= new Map([
+    ...['index.html', ...readdirSync(new URL('assets/', site)).map(x => 'assets/' + x)]
+      .map(path => ['/' + path, readFileSync(new URL(path, site))]),
+    ...['offline.html', 'review.html', 'review.js']
+      .map(path => ['/' + path, readFileSync(new URL(path, review))]),
+  ])
   const state = {
     me: 'student', prefs: [], extraLessons: [], lesson: { ...lesson }, messages: [], requests: [], errors: [],
     reply: '把平面画法和空间模型比较一下，观察四个方向之间的夹角。',
@@ -140,7 +145,7 @@ export async function classroom() {
           shared: last?.shared ? [{ id: last.id, question: state.messages.at(-2).content,
             answer: last.content, note: last.note, topic: '结构' }] : [] })
       case 'GET /api/lessons/methane/demos':
-        return json({ examples: [example], saved: [] })
+        return json({ examples: [example, ...(state.spatial ? [{ ...example, id: 'spatial', scene: state.spatial }] : [])], saved: [] })
       case 'POST /api/lessons/methane/demos':
         state.demoRequest = data
         await state.wait
@@ -161,7 +166,7 @@ export async function classroom() {
         const n = state.messages.length / 2 + 1
         const q = turn('q' + n, 'user', data.text)
         const a = turn('a' + n, 'assistant', state.reply)
-        if (state.withScene) a.scene = scene
+        if (state.withScene) a.scene = state.spatial || scene
         state.question = data
         state.messages.push(q)
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' })

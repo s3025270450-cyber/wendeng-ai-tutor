@@ -10,6 +10,7 @@ import {
   FlaskConical,
 } from '@lucide/vue'
 import { render } from '../markdown'
+import ReadingSize from '../ReadingSize.vue'
 import Player from '../studio/Player.vue'
 import { guideFor } from '../studio/playback'
 import type { Scene } from '../studio/renderer'
@@ -151,6 +152,7 @@ function answerText(a: Answer) {
       <div class="brand">
         <span><FlaskConical /></span>化学答疑评审
       </div>
+      <ReadingSize />
       <div class="steps">
         <span>已评 {{ done }} / {{ total }}</span>
         <nav aria-label="题目导航">

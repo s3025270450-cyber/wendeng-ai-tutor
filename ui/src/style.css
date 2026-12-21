@@ -1,18 +1,10 @@
+@import './reading.css';
+
 * {
   box-sizing: border-box;
 }
 :root {
   font-family: 'Microsoft Yahei UI', 'PingFang SC', system-ui, sans-serif;
-  font-size: var(--reading-scale, 100%);
-  --body: 1rem;
-  --label: .875rem;
-  --caption: .8125rem;
-  --input: max(16px, 1rem);
-  --touch: 44px;
-  --safe-start: env(safe-area-inset-left, 0px);
-  --safe-end: env(safe-area-inset-right, 0px);
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
   line-height: 1.65;
   color: #223631;
   --ink: #183f37;
@@ -504,7 +496,7 @@ h2 svg {
 .bottom {
   position: relative;
   container: composer / inline-size;
-  padding-block: 10px var(--safe-bottom);
+  padding-block: 10px max(0px, calc(var(--safe-bottom) - var(--covered-bottom, 0px)));
   flex: none;
 }
 .composer {
@@ -1038,10 +1030,6 @@ textarea {
   white-space: nowrap;
 }
 .new-reply:hover:not(:disabled) { color: white; background: #105444 }
-.rich .katex-display, .rich table { max-width: 100%; overflow-x: auto; padding-block: .25em }
-.rich table { display: block }
-.rich .katex-display > .katex { min-width: max-content }
-.rich p > .katex { max-width: 100%; display: inline-block; overflow-x: auto; vertical-align: middle }
 @container shell (max-width: 57rem) {
   aside {
     position: fixed;
@@ -1106,15 +1094,14 @@ textarea {
 }
 @container workspace (max-height: 31rem) {
   .foot { display: none }
-  main:has(.composer textarea:focus) .sub { display: none }
   .bottom { padding-top: 3px }
   .composer { padding: 4px 8px }
   .composer textarea { height: max(44px, 1.9em); min-height: max(44px, 1.9em) }
   header { min-height: var(--touch) }
   .intro { margin-block-start: 0; padding-top: 10px }
 }
-@container workspace (max-height: 14rem) {
-  main:has(.composer textarea:focus) header { display: none }
+@container workspace (max-height: 15rem) {
+  .sub { display: none }
   .scroll { min-height: 24px }
 }
 @media (pointer: coarse), (max-width: 900px) {
@@ -1129,6 +1116,8 @@ textarea {
 /* One scrolling surface for short drawers. The profile must remain reachable
    even when header and footer alone would be taller than the viewport. */
 aside > * { flex-shrink: 0 }
+.branch-tools { display: flex; flex-wrap: wrap; justify-content: space-between; font-size: var(--caption) }
+.branch-tools button { min-height: var(--touch) }
 aside .brand { min-height: 56px; height: auto; padding: 8px 0; flex-wrap: wrap }
 aside .row, .dialog, .dialog button, .meter, .tag, .idea, .notice { overflow-wrap: anywhere }
 aside .row b, aside .row small, .choice b, .meter b { white-space: normal; text-overflow: clip }

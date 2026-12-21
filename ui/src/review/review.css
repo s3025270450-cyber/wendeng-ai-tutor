@@ -1,3 +1,5 @@
+@import '../reading.css';
+
 * {
   box-sizing: border-box;
 }
@@ -6,8 +8,8 @@
   --green: #126953;
   --line: #d8e3dc;
   --off: #f3f6f2;
-  font:
-    15px/1.65 'Microsoft YaHei UI',
+  line-height: 1.65;
+  font-family: 'Microsoft YaHei UI',
     'PingFang SC',
     system-ui,
     sans-serif;
@@ -55,7 +57,10 @@ button {
   padding: 6px 13px;
   border: 1px solid var(--line);
   color: #415d55;
-  white-space: nowrap;
+  white-space: normal;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
   line-height: 1.5;
 }
 button:disabled {
@@ -88,7 +93,7 @@ header {
 main,
 .bar {
   margin: auto;
-  width: min(1120px, 93vw);
+  width: min(72rem, 94%);
 }
 .bar,
 .vote,
@@ -101,7 +106,7 @@ main,
 }
 .brand {
   font-weight: 700;
-  font-size: 18px;
+  font-size: 1.125rem;
   letter-spacing: 0.04em;
   color: var(--ink);
 }
@@ -121,7 +126,7 @@ h2 span {
 }
 .steps {
   color: #506b61;
-  font-size: 13px;
+  font-size: .8125rem;
   gap: 18px;
   flex-wrap: wrap;
 }
@@ -131,8 +136,8 @@ nav {
 }
 nav button {
   border-radius: 50%;
-  height: 30px;
-  width: 30px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   font-weight: bold;
 }
@@ -160,7 +165,7 @@ article,
   border-color: #d3e5d7;
 }
 .meta {
-  font-size: 14px;
+  font-size: .875rem;
   color: #346459;
   gap: 14px;
   flex-wrap: wrap;
@@ -172,13 +177,13 @@ article,
 }
 .style {
   margin-left: auto;
-  font-size: 13px;
+  font-size: .8125rem;
   background: #ffffffb0;
   border-radius: 6px;
   padding: 3px 10px;
 }
 h1 {
-  font-size: clamp(19px, 2vw, 23px);
+  font-size: clamp(1.1875rem, 2vw, 1.4375rem);
   line-height: 1.55;
   color: var(--ink);
   margin: 10px 0 9px;
@@ -188,7 +193,7 @@ h1 {
   color: #3a584f;
 }
 .history strong {
-  font-size: 13px;
+  font-size: .8125rem;
   margin-right: 12px;
   color: var(--green);
 }
@@ -198,7 +203,7 @@ h1 {
 footer,
 small {
   color: #536b61;
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 400;
 }
 .context {
@@ -226,11 +231,11 @@ details p {
 }
 .instruction {
   margin: 17px 3px 11px;
-  font-size: 14px;
+  font-size: .875rem;
 }
 .pair {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(27rem, 100%), 1fr));
   gap: 16px;
 }
 article {
@@ -241,11 +246,11 @@ article {
 }
 h2 {
   color: var(--ink);
-  font-size: 16px;
+  font-size: 1rem;
   line-height: 1.5;
 }
 h2 span {
-  font: 700 16px system-ui;
+  font: 700 1rem system-ui;
   border-radius: 8px;
   background: #e5f2ec;
   color: var(--green);
@@ -288,12 +293,12 @@ legend {
   width: 100%;
   padding: 12px 0 8px;
   border-top: 1px solid #edf1ee;
-  font-size: 14px;
+  font-size: .875rem;
   font-weight: 600;
 }
 small {
   margin-left: 5px;
-  font-size: 12px;
+  font-size: .8125rem;
 }
 .tags,
 .choices {
@@ -302,14 +307,14 @@ small {
 }
 .tags button {
   padding: 5px 10px;
-  font-size: 13px;
+  font-size: .8125rem;
   border-radius: 7px;
 }
 .verdict {
   margin-top: 16px;
 }
 .choices button {
-  font-size: 14px;
+  font-size: .875rem;
   min-width: 91px;
 }
 textarea {
@@ -321,7 +326,7 @@ textarea {
   background: #fafbf9;
   border: 1px solid var(--line);
   border-radius: 9px;
-  font-size: 14px;
+  font-size: var(--input);
 }
 .actions {
   padding: 17px 0;
@@ -332,7 +337,7 @@ textarea {
 }
 .primary,
 .primary:hover:not(:disabled) {
-  padding: 9px 22px;
+  padding: 9px clamp(10px, 3vw, 22px);
   background: var(--green);
   border-color: var(--green);
   color: white;
@@ -360,80 +365,22 @@ footer {
   flex-wrap: wrap;
   margin-bottom: 16px;
 }
-@media (pointer: coarse), (max-width: 900px) {
-  button {
-    min-height: 40px;
-    touch-action: manipulation;
-  }
-  textarea {
-    font-size: 16px;
-  }
-  .steps nav button {
-    width: 34px;
-    min-height: 34px;
-  }
-  .tags button {
-    font-size: 14px;
-  }
+body {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  overflow-wrap: anywhere;
 }
-@media (max-width: 760px) {
-  .bar {
-    padding: 11px 0;
-  }
-  .brand {
-    font-size: 16px;
-  }
-  .steps {
-    gap: 7px;
-    font-size: 12px;
-  }
-  nav button {
-    width: 25px;
-    height: 25px;
-  }
-  .prompt,
-  article,
-  .verdict {
-    padding: 15px;
-    border-radius: 12px;
-  }
-  .prompt,
-  .verdict {
-    margin-top: 12px;
-  }
-  .meta {
-    gap: 7px;
-    font-size: 12px;
-  }
-  .style {
-    font-size: 12px;
-    padding: 2px 5px;
-  }
-  .pair {
-    grid-template-columns: 100%;
-    gap: 12px;
-  }
-  .rich {
-    margin: 10px 0 14px;
-  }
-  .choices {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-  }
-  .choices button:last-child {
-    grid-column: 1/-1;
-  }
-  .actions span {
-    width: 100%;
-    order: -1;
-    text-align: right;
-  }
-  .instruction {
-    font-size: 13px;
-  }
-  .prev,
-  .primary {
-    font-size: 14px;
-  }
+main { container: review / inline-size }
+.bar .size-trigger { margin-left: auto }
+.brand span, h2 span { flex: none; min-width: 1.6rem; min-height: 1.6rem }
+.steps, .meta > *, .context > *, .vote > *, .actions > *, .copy-actions > * { min-width: 0 }
+summary { min-height: 44px }
+@container review (max-width: 36rem) {
+  .prompt, article, .verdict { padding: 13px; border-radius: 12px }
+  .meta, .pair { gap: 8px }
+  .style { margin-left: 0 }
+  .choices { display: grid; width: 100%; grid-template-columns: repeat(auto-fit, minmax(min(7rem,100%),1fr)) }
+  .choices button { min-width: 0 }
+  .actions span { width: 100%; order: -1 }
+  .prev { padding-inline: 12px }
 }
