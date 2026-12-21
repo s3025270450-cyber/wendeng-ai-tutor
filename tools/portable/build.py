@@ -112,7 +112,29 @@ def frontend_licenses():
     return win("\n\n".join(notices), "utf-8-sig")
 
 
-def common(runtime):
+def reviewed_ui(batch_id, dist):
+    """Rebuild both UIs in staging. The teacher sees only the public, already sampled pairs."""
+    sys.path.insert(0, str(ROOT))
+    try:
+        import review
+    finally:
+        sys.path.pop(0)
+    public = review.published_review(batch_id)
+    version = review.pedagogy.VERSION
+    ui = ROOT / "ui"
+    subprocess.run(
+        ["node", "node_modules/vite/bin/vite.js", "build", "--mode", "teacher",
+         "--outDir", str(dist), "--logLevel", "warn"],
+        cwd=ui, check=True,
+    )
+    subprocess.run(
+        ["node", "build-review.mjs", str(dist / "offline.html"), str(dist / "assets")],
+        cwd=ui, check=True, input=json.dumps(public, ensure_ascii=False).encode("utf8"),
+    )
+    return version, len(public["items"])
+
+
+def common(runtime, dist):
     if hashlib.sha256(runtime.read_bytes()).hexdigest() != PYTHON_SHA256:
         raise ValueError("Expected the official CPython 3.13.17 Windows embedded x64 archive")
     with ZipFile(runtime) as archive:
@@ -130,9 +152,10 @@ def common(runtime):
         if not re.fullmatch(r"manifest\.json|TEACHING\.md|strategies/[a-z]+\.md", file):
             raise ValueError(file)
         yield "program/teaching/" + file, (ROOT / "teaching" / file).read_bytes()
-    for name in ["ui/dist/index.html", "ui/bulb.svg", "teaching/examples/scenes.json"]:
+    for name in ["ui/bulb.svg", "teaching/examples/scenes.json"]:
         yield "program/" + name, (ROOT / name).read_bytes()
-    for path in sorted((ROOT / "ui/dist/assets").iterdir()):
+    yield "program/ui/dist/index.html", (dist / "index.html").read_bytes()
+    for path in sorted((dist / "assets").iterdir()):
         if re.fullmatch(r"(?:index|markdown|KaTeX_[\w-]+)-[\w-]+\.(js|css|ttf|woff2?)", path.name):
             yield "program/ui/dist/assets/" + path.name, path.read_bytes()
     yield ".env", CONFIG
@@ -141,26 +164,38 @@ def common(runtime):
     yield "settings.bat", win(SETTINGS)
 
 
-def build(runtime, output):
+def build(runtime, output, teacher_review=None):
     if sys.platform != "win32" or sys.version_info[:2] != (3, 13) or sys.maxsize < 2**32:
         raise SystemExit("Build with the project's 64-bit Python 3.13 on Windows.")
     output.mkdir(parents=True, exist_ok=True)
-    content = dict(common(runtime))
-    for kind in ("Teacher", "Host"):
+    with tempfile.TemporaryDirectory(prefix="wendeng-build-") as stage:
+        dist = Path(stage) / "dist" if teacher_review else ROOT / "ui/dist"
+        if teacher_review:
+            version, count = reviewed_ui(teacher_review, dist)
+        content = dict(common(runtime, dist))
+        if teacher_review:
+            content["化学答疑评测.html"] = (dist / "offline.html").read_bytes()
+            for name in ("review.js", "review.html"):
+                content["program/ui/dist/assets/" + name] = (dist / "assets" / name).read_bytes()
+    for kind in (("Teacher",) if teacher_review else ("Teacher", "Host")):
         files = content.copy()
         if kind == "Host":
             files["invite-teacher.bat"] = win(START.format(args="--invite", after="pause"))
             for name in ("invite.py", "tools/localhost-run.known_hosts"):
                 files["program/" + name] = (ROOT / name).read_bytes()
-        files["使用说明.txt"] = win((HERE / f"{kind}.txt").read_text(encoding="utf8"), "utf-8-sig")
-        folder = "Wendeng-" + kind
+        guide = HERE / ("TeacherReview.txt" if teacher_review else f"{kind}.txt")
+        instructions = guide.read_text(encoding="utf8")
+        if teacher_review:
+            instructions = instructions.replace("{count}", str(count)).replace("{version}", version)
+        files["使用说明.txt"] = win(instructions, "utf-8-sig")
+        folder = "Wendeng-" + kind + (f"-v{version}" if teacher_review else "")
         dest = output / (folder + "-Win64.zip")
         temp = dest.with_suffix(".partial")
         with ZipFile(temp, "w", compression=ZIP_DEFLATED, compresslevel=5) as archive:
             for name, data in files.items():
                 if set(Path(name).parts) & {"..", ".git", "data", "node_modules", ".venv"}:
                     raise ValueError(name)
-                if name.endswith((".db", ".log", ".key", ".sqlite", ".pyc")):
+                if name.endswith((".db", ".log", ".key", ".sqlite", ".pyc", "private.json")):
                     raise ValueError(name)
                 if name.endswith(".pem") and name != "runtime/lib/certifi/cacert.pem":
                     raise ValueError(name)
@@ -194,5 +229,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("runtime", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--teacher-review", metavar="BATCH_ID",
+                        help="Only build the teacher edition with this published blind review")
     args = parser.parse_args()
-    build(args.runtime, args.output)
+    build(args.runtime, args.output, args.teacher_review)

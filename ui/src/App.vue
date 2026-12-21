@@ -41,7 +41,14 @@ import TeacherStudio from './TeacherStudio.vue'
 import Player from './studio/Player.vue'
 import { guideFor } from './studio/playback'
 import { KeyRound, LogOut } from '@lucide/vue'
-const relay = location.hostname.endsWith('.lhr.life') ? 'localhost.run' : 'Cloudflare'
+import { useMobileViewport } from './mobile'
+useMobileViewport()
+const hasTeacherReview = import.meta.env.MODE === 'teacher'
+const relay = location.hostname.endsWith('.lhr.life')
+  ? 'localhost.run'
+  : location.hostname.endsWith('.trycloudflare.com')
+    ? 'Cloudflare'
+    : ''
 const code = ref(''),
   intent = ref('auto'),
   progress = ref(''),
@@ -86,6 +93,13 @@ const home = ref<Home>(),
   active = ref<Branch>(),
   turns = ref<Turn[]>([])
 const teacher = computed(() => home.value?.me === 'teacher')
+const reviewURL = computed(() =>
+  home.value?.review_available
+    ? '/api/review/index.html'
+    : hasTeacherReview && !home.value?.invited
+      ? '/assets/review.html'
+      : '',
+)
 const person = computed(() => home.value?.people[home.value?.me])
 const report = ref<Report>(),
   memory = ref<Pref[]>([])
@@ -148,7 +162,12 @@ async function start() {
   await identity()
   if (!home.value?.version || home.value.version.startsWith('0.2.'))
     alertUser('本机服务仍是旧版，请在原窗口按 Ctrl+C，再双击 start.bat 后刷新')
-  const key = localStorage.getItem('lesson-' + home.value!.me)
+  let key: string | null = null
+  try {
+    key = localStorage.getItem('lesson-' + home.value!.me)
+  } catch {
+    /* Optional on mobile. */
+  }
   const first = home.value!.lessons.find((l) => l.id === key) || home.value!.lessons[0]
   if (first) await choose(first)
 }
@@ -180,7 +199,11 @@ async function choose(l: Lesson) {
     active.value = undefined
     resetComposer()
     report.value = undefined
-    localStorage.setItem('lesson-' + home.value!.me, l.id)
+    try {
+      localStorage.setItem('lesson-' + home.value!.me, l.id)
+    } catch {
+      /* Private browsing. */
+    }
     await refreshList()
     if (branches.value[0]) await view(branches.value[0])
     if (scroller.value) scroller.value.scrollTop = 0
@@ -248,6 +271,7 @@ async function send() {
   if (busy.value || loading.value) return
   if (!draft.value.trim()) return
   busy.value = true
+  if (matchMedia('(pointer: coarse)').matches) input.value?.blur()
   const text = draft.value.trim()
   const mode = intent.value,
     related = demoMessage.value,
@@ -297,10 +321,11 @@ async function send() {
     busy.value = false
     await newLine()
     revealModel()
-    input.value?.focus({ preventScroll: true })
+    if (matchMedia('(pointer: fine)').matches) input.value?.focus({ preventScroll: true })
   }
 }
 function onKey(e: KeyboardEvent) {
+  if (matchMedia('(pointer: coarse)').matches) return
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault()
     void send()
@@ -402,11 +427,17 @@ onMounted(async () => {
           placeholder="输入体验码"
           maxlength="80"
           autocomplete="off"
+          autocapitalize="characters"
+          spellcheck="false"
+          enterkeyhint="go"
       /></label>
       <button class="primary" :disabled="!code.trim() || signing"><KeyRound />进入体验班</button>
       <small
-        >仅使用虚构资料。体验记录保存在邀请人的电脑上。网络由 {{ relay }}
-        中转，相关提问和资料片段会发送给 DeepSeek。</small
+        >请只使用虚构资料。<template v-if="relay"
+          >体验记录保存在邀请人的电脑上，网络由 {{ relay }} 中转。</template
+        >
+        <template v-else>体验记录保存在邀请人的服务器上。</template
+        >使用在线模型时，相关提问和资料片段会发送给 DeepSeek。</small
       >
     </form>
   </div>
@@ -424,7 +455,7 @@ onMounted(async () => {
     <aside :class="{ reveal: menu }" v-if="home">
       <div class="brand">
         <i><Lightbulb /></i>问灯 <small>课堂助手</small
-        ><button class="mobile" @click="menu = false"><X /></button>
+        ><button class="mobile" aria-label="关闭侧栏" @click="menu = false"><X /></button>
       </div>
       <div class="side-scroll">
         <div class="label">
@@ -466,6 +497,16 @@ onMounted(async () => {
           </button>
         </template>
       </div>
+      <a
+        v-if="reviewURL"
+        class="row review-link"
+        :href="reviewURL"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="在新标签页评阅化学答疑，不调用模型"
+      >
+        <NotebookPen />化学答疑评测<ArrowUpRight />
+      </a>
       <button class="row mem" v-if="!teacher" :disabled="busy" @click="open('memory')">
         <Heart />学习记忆<small>{{ memory.length }} 条</small>
       </button>
@@ -484,11 +525,24 @@ onMounted(async () => {
             course.title
           }}</b>
         </div>
-        <button class="mode" :class="{ ok: home.configured }" @click="open('model')">
+        <button
+          class="mode"
+          :aria-label="home.configured ? 'DeepSeek' : '本地演示'"
+          :class="{ ok: home.configured }"
+          @click="open('model')"
+        >
           <i />{{ home.configured ? 'DeepSeek' : '本地演示' }}
         </button>
         <button class="pill" @click="reference">
           <Library />课堂资料 <small>{{ files.length }}</small>
+        </button>
+        <button
+          class="quick-role"
+          aria-label="切换体验身份"
+          :disabled="busy || loading"
+          @click="open('profile')"
+        >
+          {{ teacher ? '教师' : '学生' }}<ChevronsUpDown />
         </button>
       </header>
       <template v-if="!teacher">
@@ -558,10 +612,7 @@ onMounted(async () => {
                     重新编辑
                   </button>
                 </div>
-                <RichText
-                  v-else
-                  :text="m.scene ? guideFor(m.scene, m.content) : m.content"
-                />
+                <RichText v-else :text="m.scene ? guideFor(m.scene, m.content) : m.content" />
                 <Player v-if="m.scene" :scene="m.scene" student @discuss="discuss(m.id, $event)" />
                 <div v-if="m.note" class="callout">
                   <b>老师批注</b>
@@ -633,6 +684,8 @@ onMounted(async () => {
               maxlength="4000"
               rows="2"
               :disabled="busy"
+              aria-label="输入问题"
+              enterkeyhint="enter"
               :placeholder="
                 intent === 'guided'
                   ? '说说你想到哪一步了，我们一起往下推…'
@@ -681,7 +734,9 @@ onMounted(async () => {
             {{
               home.configured
                 ? 'AI 回答仅供参考，重要结论请与教材或老师核对'
-                : '本地演示仅提供预设回答 · 配置 DeepSeek 后可自由提问'
+                : home.invited
+                  ? '当前使用内置示例，在线答疑由邀请人开启'
+                  : '本地演示仅提供预设回答 · 配置 DeepSeek 后可自由提问'
             }}
           </div>
         </div>
@@ -696,6 +751,15 @@ onMounted(async () => {
             <button class="primary" @click="open('lesson')"><Plus />新建课堂</button>
           </div>
           <TeacherStudio :key="course.id" :lesson="course" :configured="home.configured" />
+          <a
+            v-if="home.review_available"
+            :href="reviewURL"
+            class="row review-link in-class"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <NotebookPen />化学答疑评测<ArrowUpRight />
+          </a>
           <div class="stats">
             <div>
               <small>提问人数</small><strong>{{ report.students }}</strong>

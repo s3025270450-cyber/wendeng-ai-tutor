@@ -240,13 +240,44 @@ input {
     padding: 10px;
   }
   .library button {
-    font-size: 11px;
+    font-size: 13px;
   }
   .rowline {
     font-size: 12px;
   }
   .rowline button {
     font-size: 12px;
+  }
+}
+@media (pointer: coarse), (max-width: 900px) {
+  textarea,
+  .library select {
+    font-size: 16px;
+  }
+  .rowline label {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    gap: 5px;
+  }
+  .rowline input {
+    width: 17px;
+    height: 17px;
+  }
+  .door {
+    padding: 13px 12px;
+    gap: 8px;
+  }
+  .door span {
+    min-width: 0;
+  }
+  .door small {
+    display: block;
+    line-height: 1.5;
+  }
+  .library select {
+    min-width: 0;
+    max-width: 86%;
   }
 }
 </style>

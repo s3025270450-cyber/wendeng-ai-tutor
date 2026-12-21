@@ -116,7 +116,7 @@ app.add_middleware(
     secret_key=secrets.token_hex(32),
     session_cookie="__Host-wendeng" if trial.active else "wendeng_demo",
     https_only=bool(trial.active),
-    max_age=7200 if trial.active else 1209600,
+    max_age=int(getattr(trial.active, "lifetime", 7200)) if trial.active else 1209600,
     same_site="strict",
 )
 
@@ -241,6 +241,7 @@ def home(me=Depends(identity)):
             me=me,
             people=PEOPLE,
             invited=bool(trial.active),
+            review_available=bool(getattr(trial.active, "review_available", False)),
             version=pedagogy.VERSION,
             model=model if key else "本地演示",
             configured=bool(key),
@@ -627,7 +628,7 @@ async def chat(key: str, body: Ask, me=Depends(student)):
         except HTTPException as exc:
             yield sse("error", detail=exc.detail)
 
-    if trial.active:
+    if trial.active and not getattr(trial.active, "streaming", False):
         # Quick Tunnels do not support SSE. Send one completed JSON transaction.
         events = [json.loads(line[6:]) async for line in stream()]
         return JSONResponse(

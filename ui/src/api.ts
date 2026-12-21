@@ -51,6 +51,7 @@ export type Report = {
 export type Home = {
   version: string
   invited: boolean
+  review_available?: boolean
   people: Record<string, { name: string; initial: string; role: string }>
   me: string
   configured: boolean
@@ -98,13 +99,14 @@ export async function ask(id: string, data: unknown, onPart: (event: any) => voi
     if (events.at(-1)?.type !== 'done') throw Error('连接中断，请刷新后查看结果')
     return
   }
-  const stream = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+  const stream = response.body!.getReader()
+  const decoder = new TextDecoder()
   let text = '',
     finished = false
   while (true) {
     const { value, done } = await stream.read()
     if (done) break
-    text += value
+    text += decoder.decode(value, { stream: true })
     const lines = text.split('\n\n')
     text = lines.pop() || ''
     for (const line of lines) {

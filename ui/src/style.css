@@ -59,7 +59,10 @@ svg:not(.art):not(.rich svg) {
 }
 .layout {
   height: 100vh;
-  height: 100dvh;
+  height: var(--visible-height, 100dvh);
+  position: relative;
+  top: var(--visible-top, 0);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   display: flex;
   overflow: hidden;
 }
@@ -232,6 +235,25 @@ small {
 .thread.on {
   color: var(--green);
   background: #deeee6;
+}
+.review-link {
+  display: flex;
+  align-items: center;
+  flex: none;
+  margin: 8px 0;
+  color: var(--green);
+  font-weight: 600;
+  background: var(--mint);
+  border-radius: 9px;
+  text-decoration: none;
+}
+.review-link > svg:last-child {
+  margin-left: auto;
+}
+.review-link:hover,
+.review-link:focus-visible {
+  background: #d6ebe0;
+  color: var(--ink);
 }
 .profile {
   border-top: 1px solid var(--line);
@@ -655,6 +677,7 @@ textarea {
   background: #fff4ea;
 }
 .mobile,
+.quick-role,
 .screen {
   display: none;
 }
@@ -668,13 +691,17 @@ textarea {
 }
 .overlay {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: var(--visible-height, 100dvh);
+  top: var(--visible-top, 0);
   place-items: center;
   padding: 16px;
 }
 .dialog {
   position: relative;
   width: min(500px, 100%);
-  max-height: 88dvh;
+  max-height: min(88dvh, calc(var(--visible-height, 100dvh) - 34px));
+  min-width: 0;
   background: white;
   border-radius: 21px;
   padding: 27px;
@@ -723,6 +750,7 @@ textarea {
 }
 .duo label {
   flex: 1;
+  min-width: 0;
   margin: 0;
 }
 .primary,
@@ -895,21 +923,47 @@ textarea {
     width: 91%;
   }
 }
-@media (max-width: 720px) {
+@media (max-width: 900px) {
   aside {
     position: fixed;
     inset: 0 auto 0 0;
     z-index: 11;
-    transform: translateX(-100%);
+    visibility: hidden;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
     width: min(305px, 86vw);
     padding-inline: 17px;
   }
   aside.reveal {
-    transform: translateX(0);
+    visibility: visible;
   }
   .mobile,
+  .quick-role,
   .screen {
     display: flex;
+  }
+  .quick-role {
+    flex: none;
+    font-size: 13px;
+    font-weight: 600;
+    gap: 2px;
+    color: var(--green);
+    background: var(--mint);
+  }
+  .quick-role svg {
+    width: 14px;
+  }
+  .mode {
+    font-size: 0;
+    gap: 0;
+    min-width: 24px;
+  }
+  .mode i {
+    width: 9px;
+    height: 9px;
+  }
+  .brand {
+    height: 64px;
   }
   .brand button {
     margin-left: auto;
@@ -929,6 +983,8 @@ textarea {
   .pill small {
     display: none;
   }
+}
+@media (max-width: 720px) {
   .cover {
     min-height: 139px;
     border-radius: 16px;
@@ -1041,6 +1097,7 @@ textarea {
   min-height: 100dvh;
   background: linear-gradient(130deg, #e7f4ec, #f6f9f6);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 20px;
 }
@@ -1123,5 +1180,185 @@ textarea {
   }
   .bar {
     gap: 5px;
+  }
+}
+.teacher .flex > div,
+.teacher .flex h2 {
+  min-width: 0;
+}
+.teacher .flex button {
+  flex: none;
+}
+.in-class {
+  padding: 13px 16px;
+}
+.entry input,
+.duo input {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (pointer: coarse), (max-width: 900px) {
+  button,
+  .review-link,
+  select {
+    min-height: 40px;
+    touch-action: manipulation;
+  }
+  .bar .send,
+  .actions button,
+  .mobile,
+  .dismiss,
+  .sub button {
+    min-width: 40px;
+  }
+  .bar .send {
+    width: 42px;
+    height: 42px;
+  }
+  .bar button {
+    min-width: 40px;
+  }
+  .dialog input,
+  .dialog textarea,
+  .dialog select,
+  .entry input,
+  .composer textarea,
+  .bar select {
+    font-size: 16px;
+  }
+  .bar select {
+    max-width: 119px;
+    min-width: 0;
+  }
+  .bar small {
+    display: none;
+  }
+  .bar .send {
+    margin-left: auto;
+  }
+  .bar .send svg {
+    min-width: 19px;
+    height: 19px;
+  }
+  .bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .dialog {
+    overscroll-behavior: contain;
+  }
+  .dismiss {
+    top: 11px;
+    right: 13px;
+  }
+  .sub {
+    min-height: 42px;
+    padding-block: 2px;
+  }
+  .actions button {
+    font-size: 12px;
+  }
+  .entry-card {
+    padding: 24px;
+  }
+  .entry-card .primary {
+    min-height: 46px;
+  }
+  .intro,
+  .teacher {
+    margin-top: 0;
+    padding-top: 18px;
+  }
+  .composer textarea {
+    max-height: min(120px, 20dvh);
+  }
+  .scroll,
+  .side-scroll {
+    overscroll-behavior: contain;
+  }
+}
+@media (max-width: 400px) {
+  .duo {
+    display: block;
+  }
+  header {
+    gap: 4px;
+    padding: 0 5px;
+  }
+  .pill {
+    padding: 5px;
+    gap: 3px;
+  }
+  .mode {
+    padding: 0 3px;
+    min-width: 15px;
+  }
+  .bar select {
+    font-size: 14px;
+    max-width: 106px;
+  }
+  .cover > div {
+    width: 76%;
+  }
+  .teacher h1 {
+    font-size: 20px;
+  }
+  .entry {
+    padding: 14px;
+  }
+}
+.short-view .foot,
+.short-view .sub {
+  display: none;
+}
+.short-view .bottom {
+  padding-block: 3px;
+}
+.short-view .composer {
+  padding: 5px 8px;
+}
+.short-view .composer textarea {
+  min-height: 29px;
+  height: 32px;
+  max-height: 55px;
+}
+.short-view header {
+  height: 44px;
+}
+.short-view .brand {
+  height: 48px;
+}
+.short-view .row {
+  margin-block: 0;
+  padding-block: 5px;
+}
+.short-view .profile {
+  padding-block: 4px;
+}
+.short-view .related {
+  font-size: 11px;
+}
+.short-view .related button {
+  min-height: 27px;
+}
+@media (min-width: 480px) and (max-width: 900px) {
+  .mode {
+    font-size: 12px;
+    gap: 6px;
+  }
+}
+@media (max-width: 479px) {
+  .mode {
+    position: relative;
+    min-width: 26px;
+  }
+  .mode::before {
+    position: absolute;
+    inset: 0 -5px;
+    content: '';
+  }
+}
+@media (max-height: 285px) {
+  .layout:has(.composer textarea:focus) header {
+    display: none;
   }
 }

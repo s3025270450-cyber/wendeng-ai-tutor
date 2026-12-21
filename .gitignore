@@ -16,3 +16,8 @@ node_modules/
 
 tools/*.exe
 tools/*.download
+
+# local workspace notes / build artifacts
+.workbuddy/
+/dist/
+ui/review/

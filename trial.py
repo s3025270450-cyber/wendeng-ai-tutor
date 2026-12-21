@@ -10,6 +10,7 @@ class Trial:
     def __init__(self, host, code, lifetime=7200, limit=60):
         self.host = host
         self.code = code
+        self.lifetime = lifetime
         self.end = time.monotonic() + lifetime
         self.remaining = limit
         self.failures = deque()
@@ -26,6 +27,13 @@ class Trial:
             return False
         return True
 
+    def reserve(self):
+        with self.lock:
+            if self.remaining <= 0 or time.monotonic() >= self.end:
+                return False
+            self.remaining -= 1
+            return True
+
 
 active: Trial | None = None
 
@@ -33,8 +41,4 @@ active: Trial | None = None
 def charge():
     if active is None:
         return True
-    with active.lock:
-        if active.remaining <= 0 or time.monotonic() >= active.end:
-            return False
-        active.remaining -= 1
-        return True
+    return active.reserve()

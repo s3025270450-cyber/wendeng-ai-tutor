@@ -141,6 +141,10 @@ async function expand() {
     return
   }
   try {
+    if (!stage.value!.requestFullscreen) {
+      full.value = true
+      return
+    }
     await stage.value!.requestFullscreen()
   } catch {
     full.value = true
@@ -458,13 +462,21 @@ canvas {
   position: fixed;
   inset: 0;
   z-index: 60;
-  height: 100dvh;
+  height: var(--visible-height, 100dvh);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
   width: 100vw;
   border-radius: 0;
   margin: 0;
   overflow: auto;
   justify-content: flex-start;
   font-size: 20px;
+}
+.player:fullscreen {
+  height: 100dvh;
+}
+.expanded > :not(.viewport) {
+  flex-shrink: 0;
 }
 .expanded .viewport {
   flex: 1;
@@ -501,6 +513,74 @@ canvas {
   }
   .notes {
     padding: 10px 12px;
+  }
+}
+@media (pointer: coarse), (max-width: 900px) {
+  .player .timeline,
+  .player .playback-select {
+    flex-wrap: wrap;
+  }
+  .player .playback-select select {
+    min-width: 0;
+  }
+  .player button {
+    min-height: 40px;
+    min-width: 40px;
+  }
+  .player .run {
+    white-space: nowrap;
+    padding-inline: 9px;
+    min-width: 66px;
+  }
+  .player input[type='range'] {
+    height: 32px;
+    margin: 0;
+    touch-action: pan-y;
+  }
+  .player-top {
+    padding: 7px 8px;
+  }
+  .player .viewport {
+    height: clamp(200px, 34dvh, 330px);
+  }
+  .player .timeline input {
+    min-width: 48px;
+  }
+  .player-top strong,
+  .notes small,
+  .knobs span {
+    overflow-wrap: anywhere;
+  }
+  .player.expanded .viewport {
+    min-height: 47dvh;
+  }
+  .player.expanded .notes {
+    padding-bottom: 18px;
+  }
+}
+@media (max-width: 400px) {
+  .timeline span {
+    order: 4;
+    width: 100%;
+    text-align: center;
+  }
+  .timeline {
+    gap: 4px;
+  }
+  .timeline select {
+    padding-inline: 1px;
+  }
+}
+@media (max-height: 490px) and (orientation: landscape) {
+  .expanded .viewport {
+    min-height: 50dvh;
+  }
+  .expanded .player-top,
+  .expanded .timeline {
+    padding-block: 3px;
+  }
+  .expanded .notes {
+    padding: 6px 14px;
   }
 }
 </style>

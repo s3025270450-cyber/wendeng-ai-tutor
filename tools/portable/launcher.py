@@ -29,7 +29,14 @@ def local(open_browser):
 
     with socket.socket() as sock:
         # Bind before opening the browser so an existing copy cannot be mistaken for this one.
-        sock.bind(("127.0.0.1", 0))
+        # A stable origin keeps the teacher's browser draft available between sessions.
+        if (PROGRAM / "ui/dist/assets/review.html").is_file():
+            try:
+                sock.bind(("127.0.0.1", 18765))
+            except OSError:
+                sock.bind(("127.0.0.1", 0))
+        else:
+            sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}/"
         server = uvicorn.Server(
             uvicorn.Config(app, access_log=False, proxy_headers=False, log_level="warning")

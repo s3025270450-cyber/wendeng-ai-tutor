@@ -19,7 +19,7 @@ class ModelError(Exception):
 def settings():
     cfg = dotenv_values(ENV_FILE, encoding="utf-8-sig", interpolate=False)
     key = (cfg.get("DEEPSEEK_API_KEY") or os.getenv("DEEPSEEK_API_KEY", "")).strip()
-    model = (cfg.get("DEEPSEEK_MODEL") or "deepseek-flash").strip()
+    model = (cfg.get("DEEPSEEK_MODEL") or os.getenv("DEEPSEEK_MODEL") or "deepseek-flash").strip()
     return key, model
 
 

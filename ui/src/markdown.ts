@@ -1,6 +1,7 @@
 import MarkdownIt from 'markdown-it'
 import { katex } from '@mdit/plugin-katex'
 import 'katex/dist/katex.min.css'
+import 'katex/contrib/mhchem'
 
 const md = new MarkdownIt({ html: false, breaks: true }).use(katex, {
   throwOnError: false,
