@@ -172,7 +172,6 @@ test('T10 历史消息加载较慢时，提前键入的草稿不能消失', asyn
   expect(room.count(chat)).toBe(0)
   expect(room.errors).toEqual([])
   const lost = editable && await input(page).inputValue() !== text
-  knownDefect('历史消息尚未返回时输入框已可编辑，返回后会清空刚输入的内容')
   expect(lost, '可编辑状态下输入的内容应保留').toBe(false)
 })
 

@@ -41,6 +41,8 @@ import TeacherStudio from './TeacherStudio.vue'
 import Player from './studio/Player.vue'
 import { guideFor } from './studio/playback'
 import { KeyRound, LogOut } from '@lucide/vue'
+import ReadingSize from './ReadingSize.vue'
+import { useConversationScroll } from './conversationScroll'
 import { useMobileViewport } from './mobile'
 useMobileViewport()
 const hasTeacherReview = import.meta.env.MODE === 'teacher'
@@ -60,7 +62,7 @@ function resetComposer() {
   intent.value = 'auto'
 }
 function discuss(id: string, text: string) {
-  if (busy.value) return
+  if (busy.value || loading.value) return
   demoMessage.value = id
   draft.value = (text + draft.value).slice(0, 4000)
   intent.value = 'auto'
@@ -111,7 +113,6 @@ const modal = ref(''),
   stream = ref(''),
   engine = ref('')
 const input = ref<HTMLTextAreaElement>(),
-  scroller = ref<HTMLElement>(),
   modalTitle = ref(''),
   name = ref(''),
   target = ref(''),
@@ -150,10 +151,7 @@ const close = () => {
   modal.value = ''
 }
 const preview = (s: string) => s.replace(/\s+/g, ' ').slice(0, 50)
-const newLine = () =>
-  nextTick(() => {
-    if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
-  })
+const { scroller, unread, bottom, appended, showScene } = useConversationScroll()
 async function identity() {
   home.value = await api('/home')
   memory.value = teacher.value ? [] : await api('/preferences')
@@ -191,6 +189,7 @@ async function refreshList() {
 async function choose(l: Lesson) {
   if (busy.value || loading.value) return
   loading.value = true
+  void bottom()
   try {
     menu.value = false
     course.value = l
@@ -206,11 +205,7 @@ async function choose(l: Lesson) {
     }
     await refreshList()
     if (branches.value[0]) await view(branches.value[0])
-    if (scroller.value) scroller.value.scrollTop = 0
-    if (turns.value.length) {
-      await newLine()
-      revealModel()
-    }
+    else if (scroller.value) scroller.value.scrollTop = 0
   } finally {
     loading.value = false
   }
@@ -219,29 +214,30 @@ let navigation = 0
 async function view(b: Branch) {
   if (busy.value) return
   const n = ++navigation
-  const d = await api('/branches/' + b.id)
-  if (n !== navigation || d.branch.lesson_id !== course.value?.id) return
-  active.value = d.branch
-  turns.value = d.messages
-  menu.value = false
-  resetComposer()
-  source.value = ''
-  await newLine()
-  revealModel()
+  loading.value = true
+  try {
+    const d = await api('/branches/' + b.id)
+    if (n !== navigation || d.branch.lesson_id !== course.value?.id) return
+    active.value = d.branch
+    turns.value = d.messages
+    menu.value = false
+    resetComposer()
+    source.value = ''
+    await bottom()
+    if (turns.value.at(-1)?.scene) showScene()
+  } finally {
+    if (n === navigation) loading.value = false
+  }
 }
-function revealModel() {
-  const last = scroller.value?.querySelector('.chat .assistant:last-of-type .player')
-  if (last && turns.value.at(-1)?.scene) last.scrollIntoView({ block: 'start' })
-}
-async function createChat() {
+async function createChat(focus = true) {
   const b = await api('/lessons/' + course.value!.id + '/branches', 'POST')
   branches.value.unshift(b)
   active.value = b
   turns.value = []
   resetComposer()
   menu.value = false
-  await nextTick()
-  input.value?.focus()
+  await bottom()
+  if (focus) input.value?.focus({ preventScroll: true })
 }
 function titleBox(m?: Turn) {
   name.value = m ? '新思路 · ' + preview(m.content).slice(0, 14) : active.value!.title
@@ -271,6 +267,7 @@ async function send() {
   if (busy.value || loading.value) return
   if (!draft.value.trim()) return
   busy.value = true
+  void bottom()
   if (matchMedia('(pointer: coarse)').matches) input.value?.blur()
   const text = draft.value.trim()
   const mode = intent.value,
@@ -279,7 +276,7 @@ async function send() {
   progress.value = '正在整理思路…'
   let sent = false
   try {
-    if (!active.value) await createChat()
+    if (!active.value) await createChat(false)
     resetComposer()
     stream.value = ''
     engine.value = ''
@@ -302,14 +299,22 @@ async function send() {
           active.value!.head = event.item.id
           stream.value = ''
         }
-        void newLine()
+        void appended()
       },
     )
     await refreshList()
     active.value = branches.value.find((x) => x.id === active.value?.id)
   } catch (e) {
     busy.value = false
-    if (active.value) await view(active.value)
+    if (locked.value) return
+    // A second network failure while recovering must not prevent draft recovery.
+    if (sent && active.value) {
+      try {
+        await view(active.value)
+      } catch {
+        // The confirmed question is still in the current transcript.
+      }
+    }
     if (!sent) {
       draft.value = text
       intent.value = mode
@@ -319,9 +324,10 @@ async function send() {
     fail(e)
   } finally {
     busy.value = false
-    await newLine()
-    revealModel()
-    if (matchMedia('(pointer: fine)').matches) input.value?.focus({ preventScroll: true })
+    await nextTick()
+    if (turns.value.at(-1)?.scene) showScene()
+    if (matchMedia('(pointer: fine)').matches && !unread.value && document.activeElement === document.body)
+      input.value?.focus({ preventScroll: true })
   }
 }
 function onKey(e: KeyboardEvent) {
@@ -415,7 +421,7 @@ onMounted(async () => {
   <div v-if="locked" class="entry">
     <form class="entry-card" @submit.prevent="enter">
       <div class="brand">
-        <i><Lightbulb /></i>问灯 <small>教师体验</small>
+        <i><Lightbulb /></i>问灯 <small>教师体验</small><ReadingSize />
       </div>
       <h1>欢迎试用问灯</h1>
       <p>输入邀请人单独发给你的体验码。可以切换师生视角，试试答疑、备课和课堂演示。</p>
@@ -479,7 +485,7 @@ onMounted(async () => {
           <div class="label lined">
             本课会话 <span>{{ branches.length }}</span>
           </div>
-          <button class="new" :disabled="busy || loading" @click="createChat">
+          <button class="new" :disabled="busy || loading" @click="createChat()">
             <Plus />新建会话
           </button>
           <p class="side-note" v-if="!branches.length">发出第一个问题后，会话将保存在这里。</p>
@@ -531,10 +537,11 @@ onMounted(async () => {
           :class="{ ok: home.configured }"
           @click="open('model')"
         >
-          <i />{{ home.configured ? 'DeepSeek' : '本地演示' }}
+          <i /><span>{{ home.configured ? 'DeepSeek' : '本地演示' }}</span>
         </button>
-        <button class="pill" @click="reference">
-          <Library />课堂资料 <small>{{ files.length }}</small>
+        <ReadingSize />
+        <button class="pill" :disabled="loading" aria-label="课堂资料" @click="reference">
+          <Library /><span>课堂资料</span> <small>{{ files.length }}</small>
         </button>
         <button
           class="quick-role"
@@ -542,7 +549,7 @@ onMounted(async () => {
           :disabled="busy || loading"
           @click="open('profile')"
         >
-          {{ teacher ? '教师' : '学生' }}<ChevronsUpDown />
+          <span>{{ teacher ? '教师' : '学生' }}</span><ChevronsUpDown />
         </button>
       </header>
       <template v-if="!teacher">
@@ -555,8 +562,9 @@ onMounted(async () => {
             <Settings2 />会话设置
           </button>
         </section>
-        <div class="scroll" ref="scroller">
-          <div class="intro wrap" v-if="!turns.length && !busy">
+        <div class="scroll" ref="scroller" :aria-busy="loading">
+          <p v-if="loading && !turns.length" class="empty" role="status">正在读取会话…</p>
+          <div class="intro wrap" v-else-if="!turns.length && !busy">
             <div class="cover">
               <div>
                 <div class="tag">
@@ -578,6 +586,7 @@ onMounted(async () => {
             <h2><Sparkles />想从哪里开始？</h2>
             <button
               class="idea"
+              :disabled="loading"
               v-for="(q, i) in prompts"
               :key="q"
               @click="
@@ -592,9 +601,9 @@ onMounted(async () => {
               ><ArrowUpRight />
             </button>
           </div>
-          <div v-else class="chat wrap">
+          <div v-else ref="messageList" class="chat wrap">
             <template v-for="(m, i) in turns" :key="m.id">
-              <section :class="m.role">
+              <section :class="m.role" :data-turn="m.id">
                 <div v-if="m.role === 'assistant'" class="by">
                   <i><Lightbulb /></i>问灯 <small>{{ m.engine }}</small>
                 </div>
@@ -618,7 +627,7 @@ onMounted(async () => {
                   <b>老师批注</b>
                   <p>{{ m.note }}</p>
                 </div>
-                <div v-if="!busy" class="actions">
+                <div class="actions" :inert="busy">
                   <template v-if="m.role === 'assistant' && m.status === 'done'">
                     <button
                       :class="{ active: m.vote === 1 }"
@@ -673,6 +682,7 @@ onMounted(async () => {
           </div>
         </div>
         <div class="bottom wrap">
+          <button v-if="unread" class="new-reply" type="button" @click="bottom">有新回复 ↓</button>
           <div class="composer">
             <div v-if="demoMessage" class="related">
               附上当前演示参数
@@ -683,7 +693,7 @@ onMounted(async () => {
               v-model="draft"
               maxlength="4000"
               rows="2"
-              :disabled="busy"
+              :disabled="busy || loading"
               aria-label="输入问题"
               enterkeyhint="enter"
               :placeholder="
@@ -696,7 +706,8 @@ onMounted(async () => {
               @keydown="onKey"
             ></textarea>
             <div class="bar">
-              <button :disabled="busy" aria-label="本课资料" @click="reference">
+              <button :disabled="busy || loading" aria-label="本课资料" :class="{ selected: source }"
+                :title="files.find(f => f.id === source)?.title || '本课资料'" @click="reference">
                 <BookOpen /><b>{{ files.find((f) => f.id === source)?.title || '本课资料' }}</b>
               </button>
               <button
@@ -705,13 +716,13 @@ onMounted(async () => {
                 :class="{ muted: active && !active.read_memory }"
                 @click="open('memory')"
               >
-                <Heart />{{ active && !active.read_memory ? '记忆已关' : '学习记忆' }}
+                <Heart /><span>{{ active && !active.read_memory ? '记忆已关' : '学习记忆' }}</span>
               </button>
               <select
                 aria-label="本轮讲解方式"
                 :value="intent"
                 @change="intent = ($event.target as HTMLSelectElement).value"
-                :disabled="busy"
+                :disabled="busy || loading"
                 :class="{ chosen: intent !== 'auto' }"
               >
                 <option value="auto">自动</option>

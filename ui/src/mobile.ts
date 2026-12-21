@@ -1,26 +1,61 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 
-// Browser UI and the soft keyboard can change the visible height without resizing 100dvh.
+// Dynamic viewport units handle normal browser chrome. Only compensate for the part
+// of an editor that the browser still covers after resizing/panning its own viewport.
 export function useMobileViewport() {
   const viewport = window.visualViewport
   if (!viewport) return
-  const root = document.documentElement
-  const sync = () => {
-    if (viewport.scale !== 1) return
-    root.style.setProperty('--visible-height', viewport.height + 'px')
-    root.style.setProperty('--visible-top', viewport.offsetTop + 'px')
-    root.classList.toggle('short-view', viewport.height < 490)
+  let target: HTMLElement | null = null
+  let frame = 0
+  function clear() {
+    target?.style.removeProperty('--covered-bottom')
+    target?.style.removeProperty('--covered-top')
+    target = null
   }
+  function measure() {
+    const editor = document.activeElement
+    if (document.hidden || Math.abs(viewport!.scale - 1) > 0.01 ||
+        !(editor instanceof HTMLElement) ||
+        !editor.matches('textarea, input:not([type=range]):not([type=checkbox]), [contenteditable=true]')) {
+      clear()
+      return
+    }
+    const pane = editor.closest<HTMLElement>('.composer, .overlay, .entry, .studio')
+    const surface = pane?.closest<HTMLElement>('.overlay, .layout, .entry')
+    if (!surface || !pane) return clear()
+    if (target !== surface) clear()
+    target = surface
+    const v = viewport!
+    const rect = surface.getBoundingClientRect()
+    const top = Math.max(0, v.offsetTop - rect.top)
+    const bottom = Math.max(0, rect.bottom - v.height - v.offsetTop)
+    // An entry form is a normal scrolling document. Give it extra scroll room
+    // without feeding its increased height back into the next measurement.
+    const space = surface.matches('.entry') ? Math.max(0, innerHeight - v.height - v.offsetTop) : bottom
+    surface.style.setProperty('--covered-top', Math.round(surface.matches('.entry') ? 0 : top) + 'px')
+    surface.style.setProperty('--covered-bottom', Math.round(space) + 'px')
+    if (space > 1 || top > 1) {
+      const field = editor.getBoundingClientRect()
+      if (field.bottom > v.offsetTop + v.height + 1 || field.top < v.offsetTop - 1)
+        editor.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  }
+  function update() {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(measure)
+  }
+  const events: [EventTarget, string][] = [
+    [viewport, 'resize'], [viewport, 'scroll'], [window, 'resize'], [window, 'pageshow'],
+    [window, 'orientationchange'], [document, 'focusin'], [document, 'focusout'],
+    [document, 'visibilitychange'], [document, 'fullscreenchange'],
+  ]
   onMounted(() => {
-    sync()
-    viewport.addEventListener('resize', sync)
-    viewport.addEventListener('scroll', sync)
+    for (const [node, event] of events) node.addEventListener(event, update)
+    update()
   })
   onBeforeUnmount(() => {
-    viewport.removeEventListener('resize', sync)
-    viewport.removeEventListener('scroll', sync)
-    root.style.removeProperty('--visible-height')
-    root.style.removeProperty('--visible-top')
-    root.classList.remove('short-view')
+    for (const [node, event] of events) node.removeEventListener(event, update)
+    cancelAnimationFrame(frame)
+    clear()
   })
 }

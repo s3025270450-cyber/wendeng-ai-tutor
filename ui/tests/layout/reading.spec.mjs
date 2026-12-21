@@ -1,5 +1,5 @@
 import {
-  test, expect, resize, settle, input, send, chat, create, switchTo, assertComposer, knownDefect,
+  test, expect, resize, settle, input, send, chat, create, switchTo, assertComposer,
 } from './fixture.mjs'
 
 for (const [width, height] of [[390, 320], [844, 265]]) {
@@ -105,8 +105,11 @@ test('T04 回看首条消息时，流式回复不应拉回底部', async ({ page
   const after = await room.capture('回复结束时')
   expect(room.count(chat)).toBe(1)
   expect(room.errors).toEqual([])
-  knownDefect('追加回复会强制滚到底部，见两个截图和 scroll.scrollTop')
   expect(Math.abs(after.scroll.scrollTop - before.scroll.scrollTop), '阅读位置不应被拉走').toBeLessThan(24)
+  await expect(first).toBeInViewport()
+  await page.getByRole('button', { name: '有新回复' }).click()
+  await expect(reply).toBeInViewport()
+  await expect(page.getByRole('button', { name: '有新回复' })).toHaveCount(0)
 })
 
 test('T05 窄屏长标题、化学式与长数学公式可局部查看', async ({ page, room }) => {
@@ -158,6 +161,104 @@ test('T05 根字号调大时，正文和输入文字应同步增长', async ({ p
     results.push({ scale, answer: m.answer.font / base.answer.font, input: m.input.font / base.input.font })
   }
   expect(room.errors).toEqual([])
-  knownDefect('现有正文和输入框使用固定像素字号，修改根字号不能放大这两处文字')
   expect(results.filter(r => r.answer < r.scale - 0.05 || r.input < r.scale - 0.05)).toEqual([])
+})
+
+test('T05 四档字号、刷新和恢复默认，窄屏与横屏均可操作', async ({ room, page }) => {
+  await resize(page, 320, 568)
+  await room.open()
+  const trigger = page.getByRole('button', { name: '阅读字号' })
+  const panel = page.getByRole('dialog', { name: '阅读字号' })
+  const font = () => input(page).evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+  const base = await font()
+  await trigger.click()
+  for (const percent of [100, 115, 130, 150]) {
+    const option = panel.getByRole('button', { name: new RegExp(percent + '%') })
+    await option.click()
+    await expect(option).toHaveAttribute('aria-pressed', 'true')
+    expect(await font()).toBeCloseTo(base * percent / 100, 1)
+  }
+  await resize(page, 844, 265)
+  await panel.getByRole('button', { name: '完成' }).click()
+  await page.reload()
+  await expect(input(page)).toBeEnabled()
+  expect(await font()).toBeCloseTo(base * 1.5, 1)
+  await resize(page, 320, 568)
+  assertComposer(await room.capture('特大字号'))
+  await trigger.click()
+  await panel.getByRole('button', { name: '标准 100%' }).click()
+  await panel.getByRole('button', { name: '完成' }).click()
+  expect(await font()).toBe(base)
+})
+
+test('T05 本地存储不可用时，登录前设置的字号仍能带入课堂', async ({ room, page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {
+    get() { throw new Error('模拟禁用存储') },
+  }))
+  await room.open(null)
+  await page.getByRole('button', { name: '阅读字号' }).click()
+  await page.getByRole('button', { name: '特大 150%' }).click()
+  await expect(page.getByText(/本次调整仍有效/)).toBeVisible()
+  await page.getByRole('button', { name: '完成' }).click()
+  await page.getByPlaceholder('输入体验码').fill('DEMO-ONLY')
+  await page.getByRole('button', { name: '进入体验班' }).click()
+  await expect(page.locator('.studio')).toBeVisible()
+  await switchTo(page, '小禾')
+  await expect(input(page)).toHaveCSS('font-size', '24px')
+})
+
+test('T03 模拟可视区上移、键盘遮挡、缩放及恢复，工作区不残留偏移', async ({ room, page }) => {
+  await page.addInitScript(() => {
+    const viewport = Object.assign(new EventTarget(), { height: 844, width: 390, scale: 1, offsetTop: 0, offsetLeft: 0 })
+    Object.defineProperty(window, 'visualViewport', { value: viewport })
+  })
+  room.history(3)
+  await room.open()
+  await page.getByRole('button', { name: '阅读字号' }).click()
+  await page.getByRole('button', { name: '特大 150%' }).click()
+  await page.getByRole('button', { name: '完成' }).click()
+  await input(page).fill('还没写完')
+  const simulate = async (height, offsetTop, scale = 1) => {
+    await page.evaluate(data => {
+      Object.assign(visualViewport, data)
+      visualViewport.dispatchEvent(new Event('resize'))
+    }, { height, offsetTop, scale })
+    await settle(page)
+  }
+  const layout = page.locator('.layout')
+  for (const top of [0, 66, 210]) {
+    await simulate(265, top)
+    const m = await room.capture('可视区偏移' + top, false)
+    assertComposer(m)
+    expect(m.layout.top).toBe(0)
+    expect(m.layout.bottom).toBe(844)
+  }
+  await simulate(265, 66, 1.8)
+  expect(await layout.evaluate(el => el.style.getPropertyValue('--covered-bottom'))).toBe('')
+  await simulate(350, 0)
+  await input(page).blur()
+  await settle(page)
+  expect(await layout.evaluate(el => el.style.getPropertyValue('--covered-bottom'))).toBe('')
+  await simulate(844, 0)
+  await page.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+  assertComposer(await room.capture('收起并恢复前台'))
+  await expect(input(page)).toHaveValue('还没写完')
+})
+
+test('T04 回看中段时重排和上方内容增高，阅读段留在屏内', async ({ room, page }) => {
+  room.history(12)
+  await room.open()
+  const reading = page.locator('[data-turn=a6] .rich p')
+  await reading.evaluate(el => el.scrollIntoView({ block: 'start' }))
+  await settle(page)
+  await page.locator('[data-turn=a2] .rich').evaluate(el => el.style.paddingTop = '650px')
+  await settle(page)
+  await expect(reading).toBeInViewport()
+  await resize(page, 844, 390)
+  await expect(reading).toBeInViewport()
+  await page.getByRole('button', { name: '阅读字号' }).click()
+  await page.getByRole('button', { name: '特大 150%' }).click()
+  await page.getByRole('button', { name: '完成' }).click()
+  await resize(page, 390, 844)
+  await expect(reading).toBeInViewport()
 })
