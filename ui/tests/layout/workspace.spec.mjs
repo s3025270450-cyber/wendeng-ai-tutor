@@ -1,5 +1,5 @@
 import {
-  test, expect, resize, input, send, chat, create, switchTo, assertComposer, knownDefect,
+  test, expect, resize, input, send, chat, create, switchTo, assertComposer,
 } from './fixture.mjs'
 
 test('T06 跨布局边界，课堂入口、资料、草稿和进行中的提问保留', async ({ page, room }) => {
@@ -11,7 +11,7 @@ test('T06 跨布局边界，课堂入口、资料、草稿和进行中的提问�
   await intent.selectOption('hint')
   const draft = '先不要告诉我结论。'
   await input(page).fill(draft)
-  for (const width of [1280, 932, 901, 900, 899, 880, 861, 860, 859, 721, 720, 719,
+  for (const width of [1280, 932, 913, 912, 911, 901, 900, 899, 880, 861, 860, 859, 721, 720, 719,
     601, 600, 599, 480, 479, 401, 400, 399, 371, 370, 369, 320, 390, 1280]) {
     await resize(page, width, width === 932 ? 430 : 800)
     const m = await room.capture('宽度' + width, [932, 901, 880, 390, 1280].includes(width))
@@ -95,6 +95,9 @@ test('T08 学生分享、教师写批注并转屏、学生查看原回答', asyn
   await page.getByRole('button', { name: '确认分享' }).click()
   await expect(page.getByText('已分享 · 撤回')).toBeVisible()
   await switchTo(page, '林老师')
+  await page.getByRole('button', { name: '阅读字号' }).click()
+  await page.getByRole('button', { name: '特大 150%' }).click()
+  await page.getByRole('button', { name: '完成' }).click()
   await page.getByRole('button', { name: '添加批注' }).click()
   const note = '建议从正上方和侧面分别观察，再对比你的草图。'
   const field = page.getByRole('dialog').locator('textarea')
@@ -148,7 +151,6 @@ test('T09 键盘关闭资料后，焦点回到触发按钮', async ({ room, page
   await expect(page.getByRole('dialog')).toHaveCount(0)
   const m = await room.capture('关闭弹窗后', false)
   expect(room.errors).toEqual([])
-  knownDefect('关闭资料弹窗后焦点落到页面，未还给资料按钮')
   expect(await trigger.evaluate(el => document.activeElement === el), m.viewport.focus).toBe(true)
 })
 

@@ -105,8 +105,3 @@ export const input = page => page.getByLabel('输入问题')
 export const send = page => page.getByRole('button', { name: '发送', exact: true })
 export const chat = 'POST /api/branches/thread/chat'
 export const create = 'POST /api/lessons/methane/branches'
-
-// Mark only the final, targeted assertion. Setup errors and unrelated failures must stay red.
-export function knownDefect(reason) {
-  if (process.env.WENDENG_STRICT !== '1') test.fail(true, reason)
-}

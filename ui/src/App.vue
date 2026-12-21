@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, watch, useTemplateRef } from 'vue'
 import {
   Lightbulb,
   BookOpen,
@@ -33,7 +33,9 @@ import {
   ChartSpline,
   NotebookPen,
 } from '@lucide/vue'
-import { locked, notice, alertUser, api, ask, fail } from './api'
+import { locked, notice, alertUser, invalidateRequests, api, ask, fail } from './api'
+import ModalShell from './ModalShell.vue'
+import { useLayers, cycleFocus } from './layers'
 import RichText from './RichText.vue'
 import type { Home, Lesson, Doc, Branch, Turn, Pref, Report, RecordQA } from './api'
 import Art from './Art.vue'
@@ -56,15 +58,24 @@ const code = ref(''),
   progress = ref(''),
   demoMessage = ref(''),
   signing = ref(false)
+const demoPrefix = ref('')
+function detachDemo() {
+  if (draft.value.startsWith(demoPrefix.value)) draft.value = draft.value.slice(demoPrefix.value.length)
+  demoMessage.value = demoPrefix.value = ''
+}
 function resetComposer() {
+  demoPrefix.value = ''
   draft.value = ''
   demoMessage.value = ''
   intent.value = 'auto'
 }
 function discuss(id: string, text: string) {
   if (busy.value || loading.value) return
+  const question = draft.value.startsWith(demoPrefix.value) ? draft.value.slice(demoPrefix.value.length) : draft.value
+  if (text.length + question.length > 4000) return alertUser('请先缩短问题，再附上演示参数')
   demoMessage.value = id
-  draft.value = (text + draft.value).slice(0, 4000)
+  demoPrefix.value = text
+  draft.value = text + question
   intent.value = 'auto'
   input.value?.focus()
 }
@@ -133,6 +144,17 @@ const today = () =>
   new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 const fresh = () => ({ title: '', subject: '化学', day: today(), topics: '', notes: '' })
 const form = ref(fresh())
+const { remember } = useLayers(menu, modal, useTemplateRef<HTMLButtonElement>('opener'))
+const saving = ref(false)
+async function submit(action: () => Promise<void>) {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await action()
+  } finally {
+    saving.value = false
+  }
+}
 const prompts = computed(() =>
   course.value?.prompts
     ? course.value.prompts.split('\n')
@@ -169,22 +191,44 @@ async function start() {
   const first = home.value!.lessons.find((l) => l.id === key) || home.value!.lessons[0]
   if (first) await choose(first)
 }
-async function changeUser(id: string) {
-  if (busy.value) return
-  await api('/demo/' + id, 'POST')
+let refreshId = 0
+function resetSession() {
+  invalidateRequests()
+  navigation++
+  refreshId++
   close()
+  menu.value = false
+  loading.value = busy.value = false
+  home.value = course.value = report.value = active.value = undefined
   turns.value = []
-  report.value = undefined
-  resetComposer()
+  files.value = []
   branches.value = []
-  active.value = undefined
+  memory.value = []
+  doc.value = sharing.value = selected.value = edit.value = undefined
+  name.value = target.value = source.value = note.value = content.value = from.value = ''
+  stream.value = progress.value = engine.value = modalTitle.value = notice.value = ''
+  scope.value = '全部学科'
+  form.value = fresh()
+  resetComposer()
+}
+watch(locked, value => { if (value) resetSession() }, { flush: 'sync' })
+async function changeUser(id: string) {
+  if (busy.value || loading.value) return
+  await api('/demo/' + id, 'POST')
+  resetSession()
   await start()
 }
 async function refreshList() {
-  const list = await api('/lessons/' + course.value!.id)
+  const id = ++refreshId
+  const url = '/lessons/' + course.value!.id
+  const list = await api(url)
+  if (id !== refreshId) return
   files.value = list.materials
   branches.value = list.branches
-  if (teacher.value) report.value = await api('/lessons/' + course.value!.id + '/report')
+  if (teacher.value) {
+    const result = await api(url + '/report')
+    if (id === refreshId) report.value = result
+  }
 }
 async function choose(l: Lesson) {
   if (busy.value || loading.value) return
@@ -193,6 +237,9 @@ async function choose(l: Lesson) {
   try {
     menu.value = false
     course.value = l
+    doc.value = undefined
+    files.value = []
+    branches.value = []
     source.value = ''
     turns.value = []
     active.value = undefined
@@ -230,7 +277,14 @@ async function view(b: Branch) {
   }
 }
 async function createChat(focus = true) {
-  const b = await api('/lessons/' + course.value!.id + '/branches', 'POST')
+  if (loading.value || !course.value) return
+  loading.value = true
+  let b: Branch
+  try {
+    b = await api('/lessons/' + course.value.id + '/branches', 'POST')
+  } finally {
+    loading.value = false
+  }
   branches.value.unshift(b)
   active.value = b
   turns.value = []
@@ -260,6 +314,7 @@ async function commitTitle() {
 }
 async function options(data: Partial<Branch>) {
   const b = await api('/branches/' + active.value!.id, 'PATCH', data)
+  if (active.value?.id !== b.id) return
   active.value = b
   branches.value = branches.value.map((x) => (x.id === b.id ? b : x))
 }
@@ -272,6 +327,7 @@ async function send() {
   const text = draft.value.trim()
   const mode = intent.value,
     related = demoMessage.value,
+    prefix = demoPrefix.value,
     material = source.value || null
   progress.value = '正在整理思路…'
   let sent = false
@@ -319,6 +375,7 @@ async function send() {
       draft.value = text
       intent.value = mode
       demoMessage.value = related
+      demoPrefix.value = prefix
       source.value = material || ''
     }
     fail(e)
@@ -339,7 +396,7 @@ function onKey(e: KeyboardEvent) {
 }
 async function mark(t: Turn, data: Partial<Turn>) {
   Object.assign(t, await api('/messages/' + t.id, 'PATCH', data))
-  close()
+  if (sharing.value?.id === t.id && data.shared !== undefined) close()
 }
 function memoryForm(p?: Pref, msg?: Turn) {
   edit.value = p
@@ -447,18 +504,11 @@ onMounted(async () => {
       >
     </form>
   </div>
-  <div
-    v-else
-    class="layout"
-    @keydown.esc="
-      () => {
-        close()
-        menu = false
-      }
-    "
-  >
+  <div v-else class="layout" :inert="!!modal" @click.capture="remember">
     <div v-if="menu" class="screen" @click="menu = false"></div>
-    <aside :class="{ reveal: menu }" v-if="home">
+    <aside :class="{ reveal: menu }" v-if="home" :role="menu ? 'dialog' : undefined"
+      aria-label="课堂导航" :aria-modal="menu || undefined" @keydown.esc="menu = false"
+      @keydown.tab="menu && cycleFocus($event)">
       <div class="brand">
         <i><Lightbulb /></i>问灯 <small>课堂助手</small
         ><button class="mobile" aria-label="关闭侧栏" @click="menu = false"><X /></button>
@@ -513,7 +563,7 @@ onMounted(async () => {
       >
         <NotebookPen />化学答疑评测<ArrowUpRight />
       </a>
-      <button class="row mem" v-if="!teacher" :disabled="busy" @click="open('memory')">
+      <button class="row mem" v-if="!teacher" :disabled="busy || loading" @click="open('memory')">
         <Heart />学习记忆<small>{{ memory.length }} 条</small>
       </button>
       <button class="row profile" :disabled="busy || loading" @click="open('profile')">
@@ -523,9 +573,9 @@ onMounted(async () => {
         ><ChevronsUpDown />
       </button>
     </aside>
-    <main v-if="home && course">
+    <main v-if="home && course" :inert="menu">
       <header>
-        <button class="mobile" aria-label="打开侧栏" @click="menu = true"><Menu /></button>
+        <button ref="opener" class="mobile" :aria-expanded="menu" aria-label="打开侧栏" @click="menu = true"><Menu /></button>
         <div class="crumb">
           <span>{{ teacher ? '教师空间' : '我的课堂' }}</span><ChevronRight /><b>{{
             course.title
@@ -555,10 +605,10 @@ onMounted(async () => {
       <template v-if="!teacher">
         <section v-if="active" class="sub">
           <GitBranch v-if="active.parent_branch" /><MessageCircle v-else />
-          <b>{{ active.title }}</b><button title="重命名" :disabled="busy" @click="titleBox()">
+          <b>{{ active.title }}</b><button title="重命名" :disabled="busy || loading" @click="titleBox()">
             <Pencil />
           </button>
-          <button :disabled="busy" class="right" @click="open('options')">
+          <button :disabled="busy || loading" class="right" @click="open('options')">
             <Settings2 />会话设置
           </button>
         </section>
@@ -665,7 +715,7 @@ onMounted(async () => {
                   >
                     <Heart />记为偏好
                   </button>
-                  <button @click="titleBox(m)"><GitBranch />从这里分支</button>
+                  <button :disabled="loading" @click="titleBox(m)"><GitBranch />从这里分支</button>
                 </div>
               </section>
               <div v-if="m.id === active?.forked_from" class="forkline">
@@ -684,9 +734,17 @@ onMounted(async () => {
         <div class="bottom wrap">
           <button v-if="unread" class="new-reply" type="button" @click="bottom">有新回复 ↓</button>
           <div class="composer">
+            <div class="context-chips" v-if="source || intent !== 'auto'">
+              <button v-if="source" type="button" :disabled="busy" @click="source = ''" aria-label="取消指定资料">
+                <FileText /><span>{{ files.find(f => f.id === source)?.title }}</span><X />
+              </button>
+              <button v-if="intent !== 'auto'" type="button" :disabled="busy" @click="intent = 'auto'" aria-label="恢复自动讲解">
+                {{ intent === 'guided' ? '引导我思考' : intent === 'explain' ? '直接讲解' : '只提示一步' }}<X />
+              </button>
+            </div>
             <div v-if="demoMessage" class="related">
               附上当前演示参数
-              <button aria-label="取消附带演示" @click="resetComposer"><X /></button>
+              <button aria-label="取消附带演示" @click="detachDemo"><X /></button>
             </div>
             <textarea
               ref="input"
@@ -706,7 +764,7 @@ onMounted(async () => {
               @keydown="onKey"
             ></textarea>
             <div class="bar">
-              <button :disabled="busy || loading" aria-label="本课资料" :class="{ selected: source }"
+              <button :disabled="busy || loading" aria-label="本课资料" :aria-pressed="!!source" :class="{ selected: source }"
                 :title="files.find(f => f.id === source)?.title || '本课资料'" @click="reference">
                 <BookOpen /><b>{{ files.find((f) => f.id === source)?.title || '本课资料' }}</b>
               </button>
@@ -820,9 +878,7 @@ onMounted(async () => {
       </div>
     </main>
   </div>
-  <div class="overlay" v-if="modal && !locked" @click.self="close" @keydown.esc="close">
-    <div class="dialog" role="dialog" aria-modal="true">
-      <button class="dismiss" aria-label="关闭" @click="close"><X /></button>
+  <ModalShell v-if="modal && !locked" :step="modal" :saving="saving" @dismiss="close">
       <template v-if="modal === 'profile' && home">
         <h2><GraduationCap />切换体验身份</h2>
         <p class="hint">体验班的三个虚拟身份可以自由切换，请勿输入真实学生信息。</p>
@@ -830,7 +886,7 @@ onMounted(async () => {
           v-for="(p, id) in home.people"
           :key="id"
           class="choice"
-          @click="changeUser(String(id))"
+          @click="submit(() => changeUser(String(id)))"
         >
           <i>{{ p.initial }}</i>{{ p.name }} · {{ p.role === 'teacher' ? '教师' : '学生'
           }}<Check v-if="id === home.me" />
@@ -860,7 +916,7 @@ onMounted(async () => {
           刷新配置
         </button>
       </template>
-      <form v-if="modal === 'name'" @submit.prevent="commitTitle">
+      <form v-if="modal === 'name'" @submit.prevent="submit(commitTitle)">
         <h2>{{ modalTitle }}</h2>
         <p v-if="target" class="hint">新分支保留所选消息及之前的内容，你仍能回到原来的会话。</p>
         <input aria-label="会话名称" v-model="name" maxlength="50" required /><button
@@ -919,7 +975,7 @@ onMounted(async () => {
           </button>
         </div>
       </template>
-      <form v-if="modal === 'edit'" @submit.prevent="save">
+      <form v-if="modal === 'edit'" @submit.prevent="submit(save)">
         <h2>{{ edit ? '修改记忆' : '添加记忆' }}</h2>
         <label
           >适用范围<select v-model="scope">
@@ -941,7 +997,7 @@ onMounted(async () => {
         <p class="hint">删除后不能恢复。此前会话里写过的原话仍保留。</p>
         <div class="flex">
           <button @click="open('memory')">取消</button
-          ><button class="danger" @click="erase">确认删除</button>
+          ><button class="danger" @click="submit(erase)">确认删除</button>
         </div></template
       >
       <template v-if="modal === 'share' && sharing"
@@ -955,7 +1011,7 @@ onMounted(async () => {
         </p>
         <div class="flex">
           <button @click="close">取消</button
-          ><button class="primary" @click="mark(sharing, { shared: !sharing.shared })">
+          ><button class="primary" @click="submit(() => mark(sharing!, { shared: !sharing!.shared }))">
             {{ sharing.shared ? '确认撤回' : '确认分享' }}
           </button>
         </div>
@@ -971,7 +1027,7 @@ onMounted(async () => {
           }}
         </p>
         <button v-if="teacher" class="primary" @click="picker?.click()"><Upload />添加资料</button
-        ><input hidden ref="picker" type="file" accept=".pdf,.txt,.md" @change="upload" />
+        ><input hidden ref="picker" type="file" accept=".pdf,.txt,.md" @change="(e) => submit(() => upload(e))" />
         <p class="empty" v-if="!files.length">这节课还没有上传资料。</p>
         <button
           class="choice"
@@ -983,7 +1039,7 @@ onMounted(async () => {
           <FileText /><b>{{ file.title }}</b
           ><ChevronRight />
         </button>
-        <div v-if="doc" class="paper">{{ doc.content }}</div>
+        <div v-if="doc" :key="doc.id" class="paper" tabindex="0" :aria-label="doc.title">{{ doc.content }}</div>
         <div class="flex" v-if="!teacher && doc">
           <button
             @click="
@@ -1007,7 +1063,7 @@ onMounted(async () => {
           </button>
         </div>
       </template>
-      <form v-if="modal === 'lesson'" @submit.prevent="newLesson">
+      <form v-if="modal === 'lesson'" @submit.prevent="submit(newLesson)">
         <h2>新建课堂</h2>
         <label
           >课堂名称<input
@@ -1034,10 +1090,11 @@ onMounted(async () => {
           发布到体验班
         </button>
       </form>
-      <form v-if="modal === 'note'" @submit.prevent="annotate">
+      <form v-if="modal === 'note'" @submit.prevent="submit(annotate)">
         <h2>教师批注</h2>
         <p>{{ selected?.question }}</p>
         <textarea
+          aria-label="批注内容"
           v-model="note"
           maxlength="1200"
           rows="5"
@@ -1045,8 +1102,7 @@ onMounted(async () => {
         ></textarea
         ><button class="primary">保存批注</button>
       </form>
-    </div>
-  </div>
+  </ModalShell>
   <div class="notice" v-if="notice" role="status">
     {{ notice }} <button @click="notice = ''"><X /></button>
   </div>

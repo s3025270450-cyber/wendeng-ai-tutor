@@ -74,9 +74,12 @@ svg:not(.art):not(.rich svg) {
   container: shell / inline-size;
 }
 aside {
-  width: 264px;
+  width: min(20rem, 30%);
+  min-width: 0;
   flex: none;
-  padding: 0 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px var(--safe-bottom);
   background: #f5f8f6;
   border-right: 1px solid #e6ece9;
   display: flex;
@@ -132,7 +135,7 @@ small {
   scrollbar-color: #d5dfdb transparent;
 }
 .side-scroll {
-  flex: 1;
+  flex: 1 0 8rem;
 }
 .label {
   display: flex;
@@ -483,6 +486,8 @@ h2 svg {
   box-shadow: 0 2px 4px #22493403;
 }
 .idea small {
+  white-space: nowrap;
+  flex: none;
   font:
     500 .8125rem Georgia,
     serif;
@@ -867,7 +872,7 @@ textarea {
 }
 .stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
   gap: 12px;
   margin: 20px 0 32px;
 }
@@ -1044,7 +1049,8 @@ textarea {
     z-index: 11;
     visibility: hidden;
     padding: var(--safe-top) 14px var(--safe-bottom) calc(14px + var(--safe-start));
-    width: min(21rem, 90%);
+    width: min(22rem, 92%);
+    padding-right: max(14px, var(--safe-end));
   }
   aside.reveal { visibility: visible }
   .mobile, .quick-role, .screen { display: flex }
@@ -1118,7 +1124,74 @@ textarea {
 }
 @media (max-width: 400px) {
   .entry-card .brand small { display: none }
-  .duo { display: block }
-  .dialog { padding: 16px }
-  .dismiss { top: 12px; right: 12px }
 }
+
+/* One scrolling surface for short drawers. The profile must remain reachable
+   even when header and footer alone would be taller than the viewport. */
+aside > * { flex-shrink: 0 }
+aside .brand { min-height: 56px; height: auto; padding: 8px 0; flex-wrap: wrap }
+aside .row, .dialog, .dialog button, .meter, .tag, .idea, .notice { overflow-wrap: anywhere }
+aside .row b, aside .row small, .choice b, .meter b { white-space: normal; text-overflow: clip }
+aside .row b, .choice b { text-align: left }
+aside .row, .new, .dialog button, .teacher .plain, .label button {
+  min-height: var(--touch);
+  min-width: var(--touch);
+}
+@container shell (max-width: 57rem) {
+  aside .brand { flex-wrap: nowrap; gap: 6px }
+}
+@container shell (max-width: 23rem) {
+  aside .brand small { display: none }
+}
+.dialog {
+  container: panel / inline-size;
+  padding: clamp(14px, 4vw, 27px);
+  border-radius: clamp(12px, 3vw, 21px);
+  scroll-padding-block: 12px;
+}
+.dialog h2 { margin-right: 46px; min-height: 44px }
+.dismiss { top: clamp(14px, 4vw, 27px); right: clamp(14px, 4vw, 27px); z-index: 1 }
+.dialog label.toggle { display: flex; align-items: center; min-height: 44px }
+.toggle input { flex: none; width: 18px; height: 18px }
+.dialog :is(input, textarea, select, button), .flex > * { max-width: 100% }
+.dialog :is(input, textarea, select) { min-height: 44px }
+.dialog input[type=checkbox] { min-height: 0 }
+.dialog textarea { max-height: max(4em, 38dvh) }
+.dialog .paper { max-height: min(40dvh, 28rem); overscroll-behavior: auto }
+.dialog .card, .dialog .empty, .dialog .paper { padding: clamp(10px, 3vw, 17px) }
+.flex { flex-wrap: wrap }
+@container panel (max-width: 28rem) {
+  .duo { display: block }
+  .flex > button { flex: 1 1 auto }
+}
+@media (max-height: 420px) {
+  .overlay { padding-block: max(var(--safe-top), var(--covered-top, 0px)) max(var(--safe-bottom), var(--covered-bottom, 0px)) }
+}
+.stats > div { padding: 12px; overflow-wrap: anywhere }
+.meter b { width: 40% }
+@container workspace (max-width: 26rem) {
+  .meter { flex-wrap: wrap; gap: 6px }
+  .meter b { width: 100% }
+  .teacher .card { padding: 12px }
+  .teacher .flex button { flex-shrink: 1 }
+  .sub { padding-inline: 8px; gap: 3px }
+  .sub .right { gap: 2px }
+}
+.context-chips { display: flex; gap: 6px; min-width: 0; margin-bottom: 4px }
+.context-chips button {
+  color: var(--green);
+  background: var(--mint);
+  font-size: var(--caption);
+  padding: 4px 8px;
+  min-width: 0;
+  min-height: 44px;
+}
+.context-chips button:last-child { flex: none; max-width: 100% }
+.context-chips span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.related button { min-width: 44px; min-height: 44px }
+@container workspace (max-height: 20rem) {
+  .context-chips { display: none }
+  .scroll { min-height: 24px }
+}
+.notice { bottom: max(12px, var(--safe-bottom)); max-height: 40dvh; overflow: auto; pointer-events: none }
+.notice button { pointer-events: auto; flex: none }

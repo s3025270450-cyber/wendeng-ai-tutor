@@ -69,24 +69,38 @@ export function alertUser(s: string) {
   }, 4200)
 }
 export function fail(e: unknown) {
+  if (e instanceof Error && e.name === 'AbortError') return
   alertUser(e instanceof Error ? e.message : '操作未完成，请重试')
+}
+// The previous identity may still have a pending report or studio request.
+let requests = new AbortController()
+export function invalidateRequests() {
+  requests.abort()
+  requests = new AbortController()
 }
 async function request(url: string, method: string, data?: unknown) {
   const upload = data instanceof FormData
+  const { signal } = requests
   const res = await fetch('/api' + url, {
+    signal,
     method,
     headers: upload ? {} : { 'Content-Type': 'application/json' },
     body: upload ? data : JSON.stringify(data),
   })
+  signal.throwIfAborted()
   if (!res.ok) {
-    if (res.status === 401) locked.value = true
     const err = await res.json().catch(() => ({}))
+    signal.throwIfAborted()
+    if (res.status === 401) locked.value = true
     throw Error(typeof err.detail === 'string' ? err.detail : '无法完成操作，请检查输入或刷新重试')
   }
   return res
 }
 export async function api(url: string, method = 'GET', data?: unknown) {
-  return (await request(url, method, data)).json()
+  const { signal } = requests
+  const value = await (await request(url, method, data)).json()
+  signal.throwIfAborted()
+  return value
 }
 export async function ask(id: string, data: unknown, onPart: (event: any) => void) {
   const response = await request('/branches/' + id + '/chat', 'POST', data)

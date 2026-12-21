@@ -46,7 +46,7 @@ export async function classroom() {
   files ??= new Map(['index.html', ...readdirSync(new URL('assets/', site)).map(x => 'assets/' + x)]
     .map(path => ['/' + path, readFileSync(new URL(path, site))]))
   const state = {
-    me: 'student', lesson: { ...lesson }, messages: [], requests: [], errors: [],
+    me: 'student', prefs: [], extraLessons: [], lesson: { ...lesson }, messages: [], requests: [], errors: [],
     reply: '把平面画法和空间模型比较一下，观察四个方向之间的夹角。',
     hold() {
       const { promise, resolve } = Promise.withResolvers()
@@ -79,7 +79,8 @@ export async function classroom() {
     let raw = ''
     req.setEncoding('utf8')
     for await (const chunk of req) raw += chunk
-    const data = raw ? JSON.parse(raw) : {}
+    const upload = req.headers['content-type']?.startsWith('multipart/form-data')
+    const data = raw && !upload ? JSON.parse(raw) : {}
     state.requests.push(key)
     if (key === 'POST /api/enter' && data.code === 'DEMO-ONLY') {
       state.me = 'teacher'
@@ -91,16 +92,49 @@ export async function classroom() {
     switch (key) {
       case 'GET /api/home':
         return json({ version: '0.3.test', invited: true, people, me: state.me,
-          configured: true, model: '模拟回答', lessons: [state.lesson] })
+          configured: true, model: '模拟回答', lessons: [state.lesson, ...state.extraLessons] })
       case 'POST /api/demo/student':
       case 'POST /api/demo/peer':
       case 'POST /api/demo/teacher':
         state.me = path.split('/').at(-1)
         return json({})
       case 'GET /api/preferences':
-        return json([])
+        return json(student ? state.prefs : [])
+      case 'POST /api/preferences':
+        state.prefs.push({ ...data, id: 'pref1', revision: 1 })
+        return json({})
+      case 'PUT /api/preferences/pref1':
+        state.prefs = [{ ...data, id: 'pref1', revision: data.revision + 1 }]
+        return json({})
+      case 'DELETE /api/preferences/pref1':
+        state.prefs = []
+        return json({})
+      case 'POST /api/lessons': {
+        const item = { ...lesson, ...data, id: 'math', theme: 'math' }
+        state.extraLessons.push(item)
+        return json(item)
+      }
+      case 'GET /api/lessons/math':
+        return json({ materials: state.uploaded ? [state.uploaded] : [], branches: [] })
+      case 'POST /api/lessons/math/materials':
+        if (!upload || !raw.includes('demo.txt')) throw Error('上传内容不匹配')
+        state.uploaded = { id: 'demo', title: 'demo.txt', content: '新的演示资料' }
+        return json({})
+      case 'GET /api/lessons/math/report':
+        return json({ students: 0, questions: 0, topics: [], shared: [] })
+      case 'GET /api/lessons/math/demos':
+        return json({ examples: [example], saved: [] })
+      case 'PATCH /api/branches/thread':
+        return json(Object.assign(state.branch, data))
+      case 'POST /api/branches/thread/fork':
+        state.fork = { ...state.branch, id: 'fork', title: data.title, parent_branch: 'thread',
+          forked_from: data.message, head: data.message }
+        return json(state.fork)
+      case 'GET /api/branches/fork':
+        return json({ branch: state.fork, messages: state.messages.slice(0,
+          state.messages.findIndex(x => x.id === state.fork.head) + 1) })
       case 'GET /api/lessons/methane':
-        return json({ materials: [material], branches: student && state.branch ? [state.branch] : [] })
+        return json({ materials: [material], branches: student && state.branch ? [state.branch, state.fork].filter(Boolean) : [] })
       case 'GET /api/lessons/methane/report':
         return json({ students: last ? 1 : 0, questions: state.messages.length / 2, topics: [],
           shared: last?.shared ? [{ id: last.id, question: state.messages.at(-2).content,
@@ -133,6 +167,10 @@ export async function classroom() {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' })
         const send = event => res.write('data: ' + JSON.stringify(event) + '\n\n')
         send({ type: 'question', item: q })
+        if (state.afterQuestion) {
+          state.branch.head = q.id
+          return res.end()
+        }
         send({ type: 'text', text: a.content.slice(0, 4) })
         await state.wait
         send({ type: 'text', text: a.content.slice(4) })
