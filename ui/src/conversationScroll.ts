@@ -51,7 +51,9 @@ export function useConversationScroll() {
     if (!following) return
     const player = list.value?.querySelector('.assistant:last-of-type .player')
     if (player) {
-      player.scrollIntoView({ block: 'start', inline: 'nearest' })
+      const explanation = player.classList.contains('lab') && player.closest('.assistant')?.querySelector('.rich')
+      const start = explanation || player
+      start.scrollIntoView({ block: 'start', inline: 'nearest' })
       onScroll()
     }
   }

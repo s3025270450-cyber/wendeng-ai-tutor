@@ -25,7 +25,7 @@ export function playback(scene: Scene) {
     ? []
     : scene.controls.filter(
         (k) =>
-          names.has(k.id) &&
+          !k.options && names.has(k.id) &&
           !/视角|观察角度|镜头|相机|缩放|camera|view angle|zoom/i.test(k.label) &&
           !/^(yaw|pitch|zoom|camera)$/i.test(k.id),
       )
@@ -37,7 +37,10 @@ export function playback(scene: Scene) {
     for (const reading of scene.readings) visit(reading.value)
   }
   const timed = names.has('p') || names.has('t')
-  return { timed, controls, preferred }
+  // Legacy scenes can declare inputs that no formula ever reads. Do not show dead sliders.
+  for (const reading of scene.readings) visit(reading.value)
+  const connected = scene.controls.filter((k) => names.has(k.id))
+  return { timed, controls, preferred, connected }
 }
 
 export function controlProgress(k: Control, value: number) {

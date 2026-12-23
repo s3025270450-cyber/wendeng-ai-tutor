@@ -20,5 +20,6 @@ tools/*.download
 # local workspace notes / build artifacts
 .workbuddy/
 /dist/
+.releases/
 ui/review/
 ui/.layout-tests/

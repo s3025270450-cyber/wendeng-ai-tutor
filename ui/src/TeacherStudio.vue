@@ -104,7 +104,7 @@ onMounted(load)
         {{
           configured
             ? '生成后自动保存在本课。投影前请核对公式、读数与简化条件。'
-            : '内置示例可直接操作。生成新内容需连接 DeepSeek。'
+            : '可离线制作甲烷构型、一维碰撞和割线趋近切线演示。其他新内容需要连接 DeepSeek。'
         }}
       </p>
       <div class="library">

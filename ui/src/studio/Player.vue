@@ -45,7 +45,10 @@ const vars = computed(() => ({
   pi: Math.PI,
 }))
 const readings = computed(() =>
-  props.scene.readings.map((r) => r.label + ' ' + fmt(calc(r.value, vars.value)) + r.unit),
+  props.scene.readings.map((r) => {
+    const unit = /^[a-zA-Z]/.test(r.unit) ? ' ' + r.unit : r.unit
+    return r.label + ' ' + fmt(calc(r.value, vars.value)) + unit
+  }),
 )
 let raf = 0,
   then = 0,
@@ -97,6 +100,10 @@ function seek(event: Event) {
 function changeControl(id: string, event: Event) {
   const value = (event.target as HTMLInputElement).valueAsNumber
   knobs.value[id] = value
+  if (props.scene.lab === 'collision' && !running.value && progress.value < .6) {
+    // Before impact the coefficient has no effect. Preview the post-impact state.
+    setProgress(.85)
+  }
   const k = target.value
   if (k?.id === id) {
     halt()
@@ -123,14 +130,17 @@ function toggle() {
 }
 function reset() {
   rate.value = 1
-  hide.value = false
+  hide.value = !!props.scene.conceal
   Object.assign(cam, { yaw: -0.26, pitch: 0.3, zoom: 1 })
   knobs.value = Object.fromEntries(props.scene.controls.map((k) => [k.id, k.value]))
   selectTarget(plan.value.preferred?.id ?? '')
 }
 function discuss() {
   halt()
-  const data = props.scene.controls.map((k) => k.label + ' ' + fmt(knobs.value[k.id]!))
+  const data = plan.value.connected.map((k) => {
+    const n = knobs.value[k.id]!
+    return k.label + ' ' + (k.options?.[n] ?? fmt(n))
+  })
   if (plan.value.timed) data.unshift('时刻 ' + fmt(vars.value.t) + ' s')
   if (!hide.value) data.push(...readings.value)
   emit(
@@ -190,11 +200,13 @@ onBeforeUnmount(() => {
   <div class="player-slot" :style="fallback ? { height: placeholder + 'px' } : {}">
     <dialog ref="panel" class="full-panel" :aria-label="scene.title" @cancel.prevent="exitPanel" />
     <Teleport :to="panel || 'body'" :disabled="!fallback">
-      <div class="player" ref="stage" :class="{ expanded: full }">
+      <div class="player" ref="stage" :class="{
+        expanded: full, lab: !!scene.lab, molecule: scene.lab === 'methane' || scene.lab === 'evidence',
+      }">
         <span class="font-probe" aria-hidden="true" ref="fontProbe"></span>
         <div class="player-top">
           <div>
-            <strong>{{ scene.title }}</strong><small>{{ scene.dimension === 3 ? '3D' : '2D' }}</small>
+            <strong>{{ scene.title }}</strong><small v-if="scene.lab">学科计算</small><small>{{ scene.dimension === 3 ? '3D' : '2D' }}</small>
           </div>
           <button
             v-if="scene.readings.length"
@@ -275,21 +287,29 @@ onBeforeUnmount(() => {
             <option v-for="k in plan.controls" :key="k.id" :value="k.id">{{ k.label }}</option>
           </select>
         </label>
-        <div v-if="scene.controls.length" class="knobs">
-          <label v-for="k in scene.controls" :key="k.id"
-            ><span
-              >{{ k.label }}<b>{{ fmt(knobs[k.id]!) }}</b></span
-            >
-            <input
-              :aria-label="k.label"
-              type="range"
-              :value="knobs[k.id]"
-              @input="changeControl(k.id, $event)"
-              :min="k.min"
-              :max="k.max"
-              :step="k.step"
-            />
-          </label>
+        <div v-if="plan.connected.length" class="knobs">
+          <template v-for="k in plan.connected" :key="k.id">
+            <div v-if="k.options" class="choices" role="group" :aria-label="k.label">
+              <span>{{ k.label }}</span>
+              <select v-if="k.options.length > 3" v-model.number="knobs[k.id]" :aria-label="k.label">
+                <option v-for="(option, i) in k.options" :key="i" :value="i">{{ option }}</option>
+              </select>
+              <button v-for="(option, i) in k.options" :key="i" type="button"
+                :aria-pressed="knobs[k.id] === i" @click="knobs[k.id] = i">{{ option }}</button>
+            </div>
+            <label v-else>
+              <span>{{ k.label }}<b>{{ fmt(knobs[k.id]!) }}</b></span>
+              <input
+                :aria-label="k.label"
+                type="range"
+                :value="knobs[k.id]"
+                @input="changeControl(k.id, $event)"
+                :min="k.min"
+                :max="k.max"
+                :step="k.step"
+              />
+            </label>
+          </template>
         </div>
         <div v-if="readings.length" class="readings">
           <template v-if="!hide"
@@ -299,6 +319,7 @@ onBeforeUnmount(() => {
         <div class="notes">
           <p v-if="showGuide || full">{{ guide }}</p>
           <small>{{ scene.note }}</small>
+          <small v-if="plan.connected.length < scene.controls.length">原演示有未关联图形或读数的参数，已隐藏。</small>
           <button v-if="student && !full" @click="discuss"><MessagesSquare />带着参数提问</button>
         </div>
       </div>
@@ -309,6 +330,7 @@ onBeforeUnmount(() => {
 .player-slot {
   min-width: 0;
   margin: 10px 0;
+  container: slot / inline-size;
 }
 .player {
   container: player / inline-size;
@@ -356,6 +378,7 @@ onBeforeUnmount(() => {
 canvas { display: block; width: 100%; height: 100%; font-size: .8125rem }
 .space { cursor: grab; touch-action: pan-y pinch-zoom }
 .space:active { cursor: grabbing }
+.expanded .space { touch-action: none }
 .view-tools {
   padding: 0 10px;
   color: #45655b;
@@ -412,7 +435,12 @@ canvas { display: block; width: 100%; height: 100%; font-size: .8125rem }
   padding: 10px 14px 0;
   gap: 8px 22px;
 }
-.knobs label { min-width: 0; font-size: .875rem; color: #345b50 }
+.choices { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; grid-column: 1 / -1 }
+.choices select { display: none }
+.choices span { color: #345b50; padding-right: 5px }
+.choices button { font-size: inherit; color: #315c51; padding: 5px 10px; border: 1px solid #d4e5dd; border-radius: 9px }
+.choices button[aria-pressed="true"] { background: #156c58; color: white; border-color: #156c58 }
+.knobs label, .choices { min-width: 0; font-size: .875rem; color: #345b50 }
 .knobs span { justify-content: space-between }
 .knobs b { color: var(--green); margin: 0 }
 .readings {
@@ -456,7 +484,28 @@ canvas { display: block; width: 100%; height: 100%; font-size: .8125rem }
 .expanded > :not(.viewport) { flex-shrink: 0 }
 .expanded .viewport { flex: 1 0 auto; min-height: max(220px, 46dvh) }
 .expanded canvas { font-size: 1rem }
+.expanded .choices { font-size: 1rem }
 .expanded :is(.knobs label, .readings, .notes p, .legend) { font-size: 1rem }
+@container slot (min-width: 40rem) {
+  .molecule:not(.expanded) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 36%);
+    grid-template-rows: auto auto 1fr auto auto;
+    grid-template-areas: "top top" "image knobs" "image readings" "camera readings" "legend legend" "notes notes";
+  }
+  .molecule .player-top { grid-area: top }
+  .molecule .viewport { grid-area: image; height: auto; min-height: clamp(255px, 36dvh, 390px) }
+  .molecule .viewport canvas { position: absolute; inset: 0 }
+  .molecule .view-tools { grid-area: camera }
+  .molecule .knobs { grid-area: knobs; display: block; padding-top: 0 }
+  .molecule .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: .65rem }
+  .molecule .choices:has(select) { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .molecule .choices span { grid-column: 1 / -1; font-weight: 600 }
+  .molecule .choices button { padding-inline: 3px }
+  .molecule .readings { grid-area: readings; align-self: start; display: grid; gap: 4px }
+  .molecule .legend { grid-area: legend }
+  .molecule .notes { grid-area: notes }
+}
 @container player (max-width: 27rem) {
   .timeline, .playback-select { margin-inline: 9px; gap: 5px }
   .player-top { padding-inline: 8px }
@@ -464,6 +513,19 @@ canvas { display: block; width: 100%; height: 100%; font-size: .8125rem }
   .timeline input { order: 3; flex-basis: 100% }
   .timeline select { margin-left: auto }
   .notes, .knobs { padding-inline: 10px }
+  .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(4.2rem, 100%), 1fr)) }
+  .choices:has(select) button { display: none }
+  .choices select { display: block; width: 100% }
+  .molecule .choices { display: flex }
+  .molecule .choices span { flex: 0 1 6em }
+  .molecule .choices button { flex: 1 1 5em }
+  .molecule .choices select { flex: 1 1 7em }
+  .lab .player-top > div { flex-basis: 8em; gap: 4px }
+  .lab .player-top small:first-of-type { display: none }
+  .lab:not(.expanded) .viewport { height: clamp(180px, 29dvh, 280px) }
+  .molecule .knobs { padding-top: 5px; row-gap: 5px }
+  .choices span { grid-column: 1 / -1 }
+  .choices button { min-width: 0; padding: 4px }
   .readings { margin-inline: 9px }
 }
 @container player (max-width: 18rem) {

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/playback.test.mjs",
+    "test:teaching": "node --test tests/teaching.test.mjs",
     "test:layout": "playwright test --project=chromium",
     "test:layout:all": "playwright test",
     "test:layout:install": "playwright install --only-shell chromium webkit firefox",

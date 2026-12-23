@@ -75,3 +75,18 @@ test('static graphics or camera-only changes never suggest a play button', () =>
   assert.match(guideFor({ ...scene, controls: [], shapes: [fixed] }), /旋转/)
   assert.match(guideFor({ ...scene, dimension: 2, controls: [], shapes: [fixed] }), /静态/)
 })
+
+test('a discrete choice never becomes a playback timeline', () => {
+  const choice = { ...spread, options: ['正四面体', '平面假设'], step: 1 }
+  const plan = playback({ ...scene, controls: [choice] })
+  assert.equal(plan.preferred, undefined)
+  assert.equal(plan.timed, false)
+})
+
+test('legacy sliders need a live graphics or reading formula', () => {
+  const plan = playback({
+    ...scene, controls: [angle, spread, size], shapes: [{ ...ball, points: [[0, 0, 0]] }],
+    readings: [{ label: '大小', value: ['*', 'r', 2] }],
+  })
+  assert.deepEqual(plan.connected, [size])
+})

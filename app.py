@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import secrets
 import time
 from collections import defaultdict
@@ -22,6 +23,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import agent
+import diagnostics
+import lesson_flow
 import llm
 import pedagogy
 import scenes
@@ -32,11 +35,11 @@ from storage import (
     PEOPLE,
     ROOT,
     Branch,
-    Demonstration,
     Lesson,
     Material,
     Message,
     Preference,
+    TeachingRecord,
     initialize,
     now,
     path,
@@ -232,6 +235,36 @@ class Note(Input):
     text: str = Field(max_length=1200)
 
 
+def review_key():
+    key = os.getenv("WENDENG_DIAGNOSTICS_KEY", "")
+    return key if len(key) >= 32 and key.isascii() and key.isprintable() else ""
+
+
+def developer(request: Request, me=Depends(student)):
+    key = review_key()
+    supplied = request.headers.get("X-Wendeng-Diagnostics", "")
+    require(
+        key and supplied.isascii() and secrets.compare_digest(key, supplied),
+        "开发者授权无效或未开启",
+        403,
+    )
+    return me
+
+
+@app.get("/api/diagnostics")
+def check_developer(me=Depends(developer)):
+    return {"ok": True}
+
+
+@app.get("/api/messages/{key}/decision")
+def teaching_record(key: str, me=Depends(developer)):
+    with DB() as db:
+        owned(db, Message, key, me)
+        record = db.get(TeachingRecord, key)
+        require(record, "这条消息没有教学决策记录")
+        return json.loads(record.summary)
+
+
 @app.get("/api/home")
 def home(me=Depends(identity)):
     with DB() as db:
@@ -245,6 +278,7 @@ def home(me=Depends(identity)):
             version=pedagogy.VERSION,
             model=model if key else "本地演示",
             configured=bool(key),
+            diagnostics_available=bool(review_key()) and PEOPLE[me]["role"] == "student",
             lessons=[r.as_dict() for r in lessons],
         )
 
@@ -552,17 +586,45 @@ async def chat(key: str, body: Ask, me=Depends(student)):
             topic=agent.classify(course, body.text),
         )
         history = path(db, b)
-        by_id = studio.scene_map(db, [m.id for m in history if m.role == "assistant"])
+        clarifications = set(
+            db.scalars(
+                select(TeachingRecord.message_id)
+                .join(Message, Message.id == TeachingRecord.message_id)
+                .where(
+                    Message.conversation == b.conversation,
+                    Message.owner == me,
+                    TeachingRecord.clarification.is_(True),
+                )
+            )
+        )
+        focus = lesson_flow.track(history, course.title, clarifications)
+        run = diagnostics.Run(focus.unresolved)
+        run.outcome.update(version=pedagogy.VERSION, intent=body.intent)
+        candidates = (
+            [m.id for m in history if m.role == "assistant" and m.id == body.demo_message]
+            if body.demo_message
+            else [m.id for m in history[focus.start :][-7:] if m.role == "assistant"]
+        )
+        by_id = studio.scene_map(db, candidates)
         if body.demo_message:
             require(body.demo_message in by_id, "本分支没有这个演示", 422)
         previous = (
             by_id.get(body.demo_message)
             if body.demo_message
-            else next((by_id[m.id] for m in reversed(history[-7:]) if m.id in by_id), None)
+            else next(
+                (by_id[m.id] for m in reversed(history[focus.start :][-7:]) if m.id in by_id), None
+            )
         )
         messages, sources = agent.build_context(
-            course, b, history, preferences(db, me), files, body.material
+            course, b, history, preferences(db, me), files, body.material, focus=focus, run=run
         )
+        if (
+            previous
+            and focus.kind == "methane"
+            and not body.demo_message
+            and ("氯" in previous.get("guide", "") or previous.get("lab") == "evidence")
+        ):
+            previous = None
         if previous:
             context = json.loads(messages[1]["content"])
             context["last_model"] = {
@@ -570,6 +632,7 @@ async def chat(key: str, body: Ask, me=Depends(student)):
                 for k in ("title", "guide", "note", "controls", "readings")
                 if k in previous
             }
+            context["last_model"]["操作"] = scenes.capabilities(previous)
             messages[1]["content"] = json.dumps(context, ensure_ascii=False)
         question = q.as_dict()
 
@@ -577,6 +640,7 @@ async def chat(key: str, body: Ask, me=Depends(student)):
         chunks, provider, error = [], "", ""
         raw = None
         yield sse("question", item=question)
+        token = diagnostics.current.set(run)
         try:
             async for event in agent.graph.astream(
                 {"messages": messages, "intent": body.intent, "previous": previous},
@@ -594,6 +658,8 @@ async def chat(key: str, body: Ask, me=Depends(student)):
             error = str(exc)
         except Exception:
             error = "未能取得完整回答，你的问题已保存。"
+        finally:
+            diagnostics.current.reset(token)
         # No open DB transaction during network I/O. A late response cannot overwrite a new head.
         try:
             with DB.begin() as db:
@@ -612,15 +678,23 @@ async def chat(key: str, body: Ask, me=Depends(student)):
                     engine=provider,
                     sources=" | ".join(sources),
                 )
+                run.outcome.update(status=answer.status, engine=provider)
+                db.add(
+                    TeachingRecord(
+                        message_id=answer.id,
+                        summary=json.dumps(run.record(), ensure_ascii=False),
+                        clarification=run.outcome.get("plan", {}).get("response_depth")
+                        == "clarify",
+                    )
+                )
                 item = answer.as_dict()
                 if raw and not error:
                     db.add(
-                        Demonstration(
+                        studio.demonstration(
+                            raw,
                             lesson_id=answer.lesson_id,
                             message_id=answer.id,
-                            scene=scenes.encode(raw),
                             engine=provider,
-                            version=pedagogy.VERSION,
                         )
                     )
                     item["scene"] = scenes.compile_scene(raw)

@@ -35,6 +35,8 @@ import {
 } from '@lucide/vue'
 import { locked, notice, alertUser, invalidateRequests, api, ask, fail } from './api'
 import ModalShell from './ModalShell.vue'
+import { diagnostics, type TeachingRecord } from './api'
+import DecisionView from './DecisionView.vue'
 import { useLayers, cycleFocus } from './layers'
 import RichText from './RichText.vue'
 import type { Home, Lesson, Doc, Branch, Turn, Pref, Report, RecordQA } from './api'
@@ -172,6 +174,29 @@ const open = (s: string) => {
 const close = () => {
   modal.value = ''
 }
+// Only keep developer access in memory. No key is attached to ordinary chat requests.
+const developerKey = ref('')
+const keyInput = ref('')
+const decision = ref<TeachingRecord>()
+watch(modal, () => {
+  keyInput.value = ''
+  if (modal.value !== 'decision') decision.value = undefined
+})
+async function unlock() {
+  const key = keyInput.value.trim()
+  if (!key) return
+  await diagnostics(key)
+  developerKey.value = key
+  close()
+  alertUser('已开启教学决策复盘，切换身份或刷新后关闭')
+}
+async function inspect(id: string) {
+  const key = developerKey.value
+  const record = await diagnostics(key, id)
+  if (key !== developerKey.value || !turns.value.some(t => t.id === id)) return
+  decision.value = record
+  open('decision')
+}
 const preview = (s: string) => s.replace(/\s+/g, ' ').slice(0, 50)
 const { scroller, unread, bottom, appended, showScene } = useConversationScroll()
 async function identity() {
@@ -193,6 +218,8 @@ async function start() {
 }
 let refreshId = 0
 function resetSession() {
+  developerKey.value = keyInput.value = ''
+  decision.value = undefined
   invalidateRequests()
   navigation++
   refreshId++
@@ -719,6 +746,9 @@ onMounted(async () => {
                   >
                     <Heart />记为偏好
                   </button>
+                  <button v-if="developerKey && m.role === 'assistant'" @click="inspect(m.id)">
+                    <NotebookPen />查看教学决策
+                  </button>
                   <button :disabled="loading" @click="titleBox(m)"><GitBranch />从这里分支</button>
                 </div>
               </section>
@@ -897,8 +927,18 @@ onMounted(async () => {
         </button>
         <button v-if="home.invited" class="choice" @click="leave"><LogOut />退出体验</button>
       </template>
+      <DecisionView v-if="modal === 'decision' && decision && developerKey" :record="decision" />
       <template v-if="modal === 'model'">
         <h2><Lightbulb />{{ home?.model }}</h2>
+        <p v-if="home?.configured" class="hint">已开启深度思考。通常使用默认强度，同一问题连续两次未解决后使用 Max。</p>
+        <p>自动模式会先听你说，问题明确后再选择讲解、引导或演示。你也可以指定这一次的回答方式。</p>
+        <template v-if="home?.diagnostics_available">
+          <button v-if="developerKey" class="choice" @click="developerKey = ''">关闭教学决策复盘</button>
+          <form v-else @submit.prevent="submit(unlock)">
+            <input type="password" autocomplete="off" v-model="keyInput" aria-label="开发者口令" placeholder="开发者口令" />
+            <button class="choice" :disabled="!keyInput.trim()"><KeyRound />开启教学决策复盘</button>
+          </form>
+        </template>
         <p v-if="home?.invited">本次模型调用由邀请人提供。请勿输入私人信息或真实学生资料。</p>
         <p v-else>
           本地演示使用内置问答。将密钥填入项目根目录 .env 的 DEEPSEEK_API_KEY

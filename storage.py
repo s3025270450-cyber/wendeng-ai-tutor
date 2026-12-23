@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import Boolean, ForeignKey, String, Text, create_engine, event, select
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
@@ -95,6 +95,27 @@ class Message(Entity):
     note: Mapped[str] = mapped_column(Text, default="")
 
 
+class TeachingRecord(Base):
+    """Server-only diagnostic summary. Never join it into the student or teacher payload."""
+
+    __tablename__ = "teaching_records"
+    message_id: Mapped[str] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    summary: Mapped[str] = mapped_column(Text)
+    clarification: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SceneExtension(Base):
+    """Optional player fields, kept out of the strict 0.3 scene format."""
+
+    __tablename__ = "scene_extensions"
+    demo_id: Mapped[str] = mapped_column(
+        ForeignKey("demonstrations.id", ondelete="CASCADE"), primary_key=True
+    )
+    fields: Mapped[str] = mapped_column(Text)
+
+
 class Demonstration(Entity):
     __tablename__ = "demonstrations"
     lesson_id: Mapped[str] = mapped_column(ForeignKey("lessons.id"), index=True)
@@ -102,6 +123,9 @@ class Demonstration(Entity):
     scene: Mapped[str] = mapped_column(Text)
     engine: Mapped[str]
     version: Mapped[str]
+    extension: Mapped[SceneExtension | None] = relationship(
+        lazy="joined", cascade="all, delete-orphan"
+    )
 
 
 class Preference(Entity):

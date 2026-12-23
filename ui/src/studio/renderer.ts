@@ -14,6 +14,8 @@ type Shape = {
   visible: Formula
 }
 export type Scene = {
+  lab?: 'methane' | 'evidence' | 'slope' | 'collision' | null
+  conceal?: boolean
   title: string
   guide: string
   note: string
@@ -21,7 +23,7 @@ export type Scene = {
   duration: number
   span: number
   axes: boolean
-  controls: { id: string; label: string; min: number; max: number; step: number; value: number }[]
+  controls: { id: string; label: string; min: number; max: number; step: number; value: number; options?: string[] | null }[]
   readings: { label: string; value: Formula; unit: string }[]
   shapes: Shape[]
 }
@@ -84,7 +86,7 @@ export function paint(canvas: HTMLCanvasElement, s: Scene, v: Values, cam: Camer
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
   const res = Math.min(w, h),
-    unit = (res / s.span) * cam.zoom,
+    unit = (s.lab === 'collision' ? Math.min(w / s.span, h / 3.6) : res / s.span) * cam.zoom,
     // Geometry is independent of the reading preference. Only text scales with it.
     shapeSize = Math.max(12, Math.min(21, res / 22)),
     fs = Math.max(12, parseFloat(getComputedStyle(canvas).fontSize)) * Math.min(1.3, Math.max(1, res / 340)),
@@ -246,7 +248,7 @@ export function paint(canvas: HTMLCanvasElement, s: Scene, v: Values, cam: Camer
         y:
           anchor.y -
           (kind === 'label' || inside ? 0 : (kind === 'ball' || kind === 'point' ? r : 0) + fs),
-        col: inside && o.color !== 'white' ? '#fff' : kind === 'label' ? col : '#21473e',
+        col: inside && o.color !== 'white' && o.color !== 'gold' ? '#fff' : kind === 'label' ? col : '#21473e',
       })
     }
   }

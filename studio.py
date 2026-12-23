@@ -8,12 +8,39 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 import agent
+import lesson_flow
 import llm
 import pedagogy
 import scenes
-from storage import DATA, DB, Demonstration, Lesson, Material
+import science
+from storage import DATA, DB, Demonstration, Lesson, Material, SceneExtension
 
 REVISIONS = DATA / "scene-revisions"
+
+
+def demonstration(raw, **fields):
+    """Keep the base scene playable if the server switches back to 0.3."""
+    scenes.compile_scene(raw)
+    base = raw.copy()
+    extra = {k: base.pop(k) for k in ("lab", "conceal") if k in base}
+    if any("options" in knob for knob in raw.get("controls", [])):
+        extra["controls"] = raw["controls"]
+        base["controls"] = [
+            {k: v for k, v in knob.items() if k != "options"} for knob in raw["controls"]
+        ]
+    if extra.get("conceal") and "readings" in base:
+        extra["readings"] = base.pop("readings")
+    demo = Demonstration(scene=scenes.encode(base), version=pedagogy.VERSION, **fields)
+    if extra:
+        demo.extension = SceneExtension(fields=json.dumps(extra, ensure_ascii=False))
+    return demo
+
+
+def demo_source(demo):
+    source = demo.scene
+    if extension := getattr(demo, "extension", None):
+        source = scenes.encode({**json.loads(source), **json.loads(extension.fields)})
+    return scene_source(source)
 
 
 def scene_source(source: str):
@@ -40,7 +67,7 @@ def scene_map(db, ids):
     if not ids:
         return {}
     return {
-        s.message_id: scene_source(s.scene)
+        s.message_id: demo_source(s)
         for s in db.scalars(select(Demonstration).where(Demonstration.message_id.in_(ids)))
     }
 
@@ -57,8 +84,13 @@ def saved(demo):
     return {
         "id": demo.id,
         "engine": demo.engine,
-        "scene": scenes.compile_scene(scene_source(demo.scene)),
+        "scene": scenes.compile_scene(demo_source(demo)),
     }
+
+
+def example(identity):
+    lab = {"methane": "methane", "momentum": "collision", "derivative": "slope"}.get(identity)
+    return scenes.laboratory(lab) if lab else scenes.PRESETS[identity]
 
 
 def router(teacher):
@@ -66,11 +98,11 @@ def router(teacher):
 
     def lookup(db, lesson, identity):
         if identity in scenes.PRESETS:
-            return scenes.PRESETS[identity]
+            return example(identity)
         demo = db.get(Demonstration, identity)
         if not demo or demo.lesson_id != lesson or demo.message_id is not None:
             raise HTTPException(404, "找不到教师演示")
-        return scene_source(demo.scene)
+        return demo_source(demo)
 
     @api.get("")
     def list_demos(lesson: str):
@@ -85,8 +117,8 @@ def router(teacher):
             )
             return {
                 "examples": [
-                    {"id": k, "engine": "内置示例", "scene": scenes.compile_scene(d)}
-                    for k, d in scenes.PRESETS.items()
+                    {"id": k, "engine": "内置示例", "scene": scenes.compile_scene(example(k))}
+                    for k in scenes.PRESETS
                 ],
                 "saved": [saved(d) for d in records],
             }
@@ -106,25 +138,28 @@ def router(teacher):
                 excerpts=agent.relevant_materials(files, body.text, None),
             )
         key, model = llm.settings()
-        if not key:
+        lab = science.request_kind(body.text) if not previous else ""
+        if not key and not lab:
             tag = scenes.match_preset(body.text)
-            if not tag or previous:
+            if not tag or previous or lesson_flow.topic(body.text, "") in science.GUIDES:
                 raise HTTPException(
                     422, "本地模式可以直接打开内置示例，生成或修改新演示需要配置 DeepSeek。"
                 )
             return {
                 "id": tag,
                 "engine": "内置示例",
-                "scene": scenes.compile_scene(scenes.PRESETS[tag]),
+                "scene": scenes.compile_scene(example(tag)),
             }
         try:
-            raw = await scenes.generate(body.text, context, key, model, previous)
+            if lab:
+                raw = scenes.laboratory(lab)
+                model = "学科计算"
+            else:
+                raw = await scenes.generate(body.text, context, key, model, previous)
         except llm.ModelError as exc:
             raise HTTPException(422, str(exc)) from None
         with DB.begin() as db:
-            demo = Demonstration(
-                lesson_id=lesson, scene=scenes.encode(raw), engine=model, version=pedagogy.VERSION
-            )
+            demo = demonstration(raw, lesson_id=lesson, engine=model)
             db.add(demo)
             db.flush()
             return saved(demo)

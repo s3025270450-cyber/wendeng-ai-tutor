@@ -47,7 +47,8 @@ def test_unclear_overrides_style_with_one_question(client, monkeypatch, intent):
     assert [mode for mode, _ in calls] == ["plan", "clarify"]
     assert f"本轮界面选择为 {intent}" in calls[0][1][0]["content"]
     assert "公布答案" not in raw and "不应展示的计划" not in raw
-    assert answer["content"] == "你画出来的四个氢是什么样的？"
+    assert "四个氢" not in raw and "想法" in answer["content"]
+    assert answer["content"].count("？") == 1
     assert "scene" not in answer
 
 
@@ -160,16 +161,20 @@ def test_explicit_text_limits_do_not_require_using_the_dropdown(client, monkeypa
 def test_local_example_follows_the_current_branch(client):
     b = branch(client)
     _, first = ask(client, b, "甲烷为什么不能是正方形？", "guided")
-    assert "固定第一个氯" in first["content"] and "对角" not in first["content"]
+    assert "氯" not in first["content"] and "109" not in first["content"]
+    assert first["scene"]["lab"] == "methane" and first["scene"]["conceal"]
     other = client.post(
         f"/api/branches/{b}/fork", json={"message": first["id"], "title": "另一种尝试"}
     ).json()["id"]
-    _, clarify = ask(client, other, "我没听懂", "hint")
-    assert "共用一条边" in clarify["content"]
-    _, next_step = ask(client, b, "两种，一个相邻一个对角")
-    assert "实验只观察到一种" in next_step["content"] and next_step["content"].endswith("？")
+    _, hint = ask(client, other, "我没听懂", "hint")
+    assert "成键电子" in hint["content"] and "scene" not in hint
+    _, next_step = ask(client, b, "用二氯甲烷怎么验证？", "guided")
+    assert "第一个氯" in next_step["content"] and next_step["content"].endswith("？")
+    assert next_step["scene"]["lab"] == "evidence"
     _, full = ask(client, b, "直接讲吧", "explain")
     assert "排除平面正方形" in full["content"]
+    _, other_answer = ask(client, other, "直接讲吧", "explain")
+    assert "109.47" in other_answer["content"] and "氯" not in other_answer["content"]
 
 
 def test_invalid_scene_uses_text_instead_of_failing_turn(client, monkeypatch):

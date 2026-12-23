@@ -51,6 +51,7 @@ export type Report = {
 export type Home = {
   version: string
   invited: boolean
+  diagnostics_available?: boolean
   review_available?: boolean
   people: Record<string, { name: string; initial: string; role: string }>
   me: string
@@ -78,13 +79,13 @@ export function invalidateRequests() {
   requests.abort()
   requests = new AbortController()
 }
-async function request(url: string, method: string, data?: unknown) {
+async function request(url: string, method: string, data?: unknown, reviewKey?: string) {
   const upload = data instanceof FormData
   const { signal } = requests
   const res = await fetch('/api' + url, {
     signal,
     method,
-    headers: upload ? {} : { 'Content-Type': 'application/json' },
+    headers: reviewKey ? { 'X-Wendeng-Diagnostics': reviewKey } : upload ? {} : { 'Content-Type': 'application/json' },
     body: upload ? data : JSON.stringify(data),
   })
   signal.throwIfAborted()
@@ -132,4 +133,25 @@ export async function ask(id: string, data: unknown, onPart: (event: any) => voi
     }
   }
   if (!finished) throw Error('连接中断，已保存的消息可以在会话里找到')
+}
+
+type Reference = { title: string; part: number; page?: number; score: number; reason?: string }
+type Call = { stage: string; model: string; status: string; elapsed_ms: number; total_tokens?: number; reasoning_tokens?: number }
+export type TeachingRecord = {
+  version: string; status: string; intent: string; engine: string; elapsed_ms: number
+  focus: { goal: string; attempts: number; listen: boolean; scaffold: boolean }
+  retrieval: { used: Reference[]; excluded: Reference[]; selected: boolean }
+  planner?: string; plan?: {
+    teaching_goal: string; teaching_strategy: string; response_depth: string; confusion_point: string
+    stop_at: string; demo_goal: string
+  }
+  trigger?: string; scene_title?: string; scene_status?: string; scene_retry?: boolean
+  refocused?: boolean; unresolved: number; effort: 'max' | 'default' | null; calls: Call[]
+}
+export async function diagnostics(key: string, id?: string) {
+  const { signal } = requests
+  const response = await request(id ? '/messages/' + id + '/decision' : '/diagnostics', 'GET', undefined, key)
+  const result = await response.json()
+  signal.throwIfAborted()
+  return result
 }

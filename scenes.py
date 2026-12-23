@@ -7,7 +7,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+import diagnostics
 import llm
+import science
 from pedagogy import POLICY
 from storage import ROOT
 
@@ -72,6 +74,7 @@ class Spec(BaseModel):
 
 
 class Knob(Spec):
+    options: list[str] | None = Field(default=None, min_length=2, max_length=8)
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,11}$")
     label: str = Field(min_length=1, max_length=24)
     min: float = Field(ge=-1e5, le=1e5)
@@ -103,6 +106,8 @@ class Shape(Spec):
 
 
 class Scene(Spec):
+    lab: Literal["methane", "evidence", "slope", "collision"] | None = None
+    conceal: bool = False
     title: str = Field(min_length=1, max_length=50)
     guide: str = Field(min_length=1, max_length=200)
     note: str = Field(default="教学示意，使用前请核对前提与数值。", max_length=160)
@@ -121,6 +126,14 @@ def compile_scene(raw):
     for k in scene.controls:
         if k.id in NAMES | names or not k.min <= k.value <= k.max or k.min + k.step > k.max + 1e-9:
             raise ValueError("滑块变量或范围有误")
+        if k.options and (
+            k.step != 1
+            or k.min != 0
+            or k.max != len(k.options) - 1
+            or not k.value.is_integer()
+            or any(not label or len(label) > 18 for label in k.options)
+        ):
+            raise ValueError("选项与参数范围不一致")
         names.add(k.id)
     data = scene.model_dump()
     for reading in data["readings"]:
@@ -148,6 +161,27 @@ def compile_scene(raw):
     if cost > 700000:
         raise ValueError("图元过于复杂")
     return data
+
+
+def capabilities(raw):
+    scene = compile_scene(raw)
+    result = ["缩放", "复位", "全屏"]
+    if scene["dimension"] == 3:
+        result.append("拖动旋转")
+
+    if science.uses_time(scene):
+        result.append("播放和拖动时间轴")
+    if scene["readings"]:
+        result.append("点击眼睛显示或隐藏读数")
+    return result
+
+
+def laboratory(kind, conceal=False):
+    if kind not in science.GUIDES:
+        raise ValueError("未知学科模型")
+    raw = science.build(kind, PRESETS, conceal)
+    science.verify(compile_scene(raw))
+    return raw
 
 
 def encode(raw):
@@ -182,6 +216,15 @@ async def generate(request, context, key, model, previous=None):
                 and raw["clarify"].strip()
             ):
                 raise SceneUnavailable(raw["clarify"].strip()[:170])
+            if not isinstance(raw, dict) or "lab" in raw or "conceal" in raw:
+                raise ValueError("专用实验标记仅由学科模块设置")
+            if science.request_kind(str(raw.get("title", ""))) == "methane":
+                raise ValueError("甲烷空间结构应由专用几何模块计算")
+            compiled = compile_scene(raw)
+            span = science.verify(compiled)
+            if span != compiled["span"]:
+                raw["span"] = span
+                diagnostics.update(auto_fit=True)
             encode(raw)
             return raw
         except (ValueError, TypeError, RecursionError, OverflowError) as exc:
@@ -189,6 +232,7 @@ async def generate(request, context, key, model, previous=None):
                 detail = str([(e["loc"], e["type"]) for e in exc.errors()[:4]])[:240]
             else:
                 detail = str(exc)[:125]
+            diagnostics.update(scene_retry=True)
             if attempt == 0:
                 messages += [
                     {"role": "assistant", "content": content[:11000] or "{}"},
