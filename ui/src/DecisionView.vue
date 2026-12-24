@@ -25,6 +25,7 @@ const names: Record<string, string> = {
     </template>
     <p v-else>未取得完整的教学计划。</p>
     <h3>课堂资料 · 采用 {{ record.retrieval.used.length }} 段</h3>
+    <p v-if="record.retrieval.image">本轮附图 · {{ record.retrieval.image.title }} · 第 {{ record.retrieval.image.page }} 页</p>
     <p v-if="record.retrieval.selected">已限定学生所选文件</p>
     <p v-for="(ref, i) in [...record.retrieval.used, ...record.retrieval.excluded]" :key="i">
       {{ ref.title }} · <template v-if="ref.page">第 {{ ref.page }} 页 · </template>第 {{ ref.part }} 段 ·

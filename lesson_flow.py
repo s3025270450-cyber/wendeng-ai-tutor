@@ -195,9 +195,23 @@ def terms_for(question):
     return terms - GENERIC
 
 
-def retrieve(materials, question, selected=None, kind="", listen=False):
+def paragraphs(material):
+    if hasattr(material, "pages"):
+        for n, record in enumerate(material.pages, 1):
+            for part in re.split(r"\n\s*\n", record["text"]):
+                yield n, part
+        return
+    number = None
+    for paragraph in re.split(r"\n\s*\n", material.content):
+        marker = re.match(r"第\s*(\d{1,6})\s*页", paragraph.strip())
+        if marker:
+            number = int(marker[1])
+        yield number, paragraph
+
+
+def retrieve(materials, question, selected=None, kind="", listen=False, page_number=None):
     """Filter before ranking. A file explicitly selected by the user is a scope boundary."""
-    if listen:
+    if listen and not page_number:
         return [], []
     terms = terms_for(question)
     if kind == "methane":
@@ -210,17 +224,19 @@ def retrieve(materials, question, selected=None, kind="", listen=False):
             continue
         heading = ""
         number = None
-        for num, paragraph in enumerate(re.split(r"\n\s*\n", material.content)):
+        for num, (actual, paragraph) in enumerate(paragraphs(material)):
+            if actual != number:
+                heading = ""
+                number = actual
             paragraph = paragraph.strip()
             if not paragraph:
                 continue
             marker = re.match(r"第\s*(\d{1,6})\s*页", paragraph)
-            if marker:
-                number = int(marker[1])
-                heading = ""
-                if marker.end() == len(paragraph):
-                    continue
-            if page and int(page[1]) != number:
+            if marker and not hasattr(material, "pages") and marker.end() == len(paragraph):
+                continue
+            if page_number and page_number != number:
+                continue
+            if not page_number and page and int(page[1]) != number:
                 continue
             if re.fullmatch(r"(?:\d{2}\s+|#{1,5} ).{1,50}", paragraph):
                 heading = paragraph
@@ -233,6 +249,8 @@ def retrieve(materials, question, selected=None, kind="", listen=False):
                 ref = dict(title=material.title, part=num + 1, offset=pos, score=score)
                 if number:
                     ref["page"] = number
+                    if hasattr(material, "pages"):
+                        ref["document"] = material.id
                 if kind == "methane" and re.search(
                     "氯|取代|CH[₂2]Cl", material.title + " " + body, re.I
                 ):
@@ -245,7 +263,7 @@ def retrieve(materials, question, selected=None, kind="", listen=False):
                 ):
                     excluded.append({**ref, "reason": "先讲动量定义"})
                     continue
-                if not score and not page and not (selected and not terms):
+                if not score and not page_number and not page and not (selected and not terms):
                     continue
                 ranked.append((ref, body))
     chosen = sorted(ranked, key=lambda v: -v[0]["score"])[:4]

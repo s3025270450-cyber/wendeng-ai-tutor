@@ -38,6 +38,7 @@ import ModalShell from './ModalShell.vue'
 import { diagnostics, type TeachingRecord } from './api'
 import DecisionView from './DecisionView.vue'
 import { useLayers, cycleFocus } from './layers'
+import PageReader from './PageReader.vue'
 import RichText from './RichText.vue'
 import type { Home, Lesson, Doc, Branch, Turn, Pref, Report, RecordQA } from './api'
 import Art from './Art.vue'
@@ -130,7 +131,11 @@ const input = ref<HTMLTextAreaElement>(),
   name = ref(''),
   target = ref(''),
   source = ref(''),
+  sourcePage = ref<number>(),
+  startPage = ref(1),
+  privateUpload = ref(true),
   doc = ref<Doc>()
+watch(source, id => { if (!id) sourcePage.value = undefined }, { flush: 'sync' })
 const sharing = ref<Turn>(),
   selected = ref<RecordQA>(),
   note = ref(''),
@@ -355,17 +360,19 @@ async function send() {
   const mode = intent.value,
     related = demoMessage.value,
     prefix = demoPrefix.value,
+    page = sourcePage.value,
     material = source.value || null
   progress.value = '正在整理思路…'
   let sent = false
   try {
     if (!active.value) await createChat(false)
     resetComposer()
+    if (page) source.value = ''
     stream.value = ''
     engine.value = ''
     await ask(
       active.value!.id,
-      { text, head: active.value!.head, material, intent: mode, demo_message: related || null },
+      { text, head: active.value!.head, material, material_page: page, intent: mode, demo_message: related || null },
       (event) => {
         if (event.type === 'question') {
           sent = true
@@ -404,6 +411,7 @@ async function send() {
       demoMessage.value = related
       demoPrefix.value = prefix
       source.value = material || ''
+      sourcePage.value = page
     }
     fail(e)
   } finally {
@@ -470,9 +478,13 @@ async function upload(e: Event) {
   if (!f) return
   const fd = new FormData()
   fd.append('file', f)
+  fd.append('private', String(privateUpload.value))
   el.value = ''
-  await api('/lessons/' + course.value!.id + '/materials', 'POST', fd)
+  const uploaded = await api('/lessons/' + course.value!.id + '/materials', 'POST', fd)
   await refreshList()
+  startPage.value = 1
+  doc.value = files.value.find(x => x.id === uploaded?.id) || files.value.at(-1)
+  privateUpload.value = true
   alertUser('已添加资料 ' + f.name)
 }
 async function annotate() {
@@ -485,11 +497,31 @@ async function copyText(text: string) {
   await navigator.clipboard.writeText(text)
   alertUser('已复制')
 }
+function pageSaved(file: Doc) {
+  files.value = files.value.map(f => f.id === file.id ? file : f)
+  if (doc.value?.id === file.id) doc.value = file
+}
+function selectPage(page: number) {
+  source.value = doc.value!.id
+  sourcePage.value = page
+  close()
+  void nextTick(() => input.value?.focus())
+}
+function openPage(id: string, page: number) {
+  const file = files.value.find(f => f.id === id)
+  if (!file?.pages?.[page - 1]) return alertUser('找不到原页，请刷新课堂资料')
+  doc.value = file
+  startPage.value = page
+  open('materials')
+}
 function reference() {
+  startPage.value = sourcePage.value || 1
+  privateUpload.value = true
   doc.value = files.value.find((x) => x.id === source.value) || files.value[0]
   open('materials')
 }
 function showSources(m: Turn) {
+  startPage.value = 1
   doc.value = files.value.find((x) => x.title === m.sources.split(' | ')[0]) || files.value[0]
   open('materials')
 }
@@ -527,7 +559,7 @@ onMounted(async () => {
           >体验记录保存在邀请人的电脑上，网络由 {{ relay }} 中转。</template
         >
         <template v-else>体验记录保存在邀请人的服务器上。</template
-        >使用在线模型时，相关提问和资料片段会发送给 DeepSeek。</small
+        >使用在线模型时，相关提问、资料片段和选择识别或附带的原页会发送给 DeepSeek。</small
       >
     </form>
   </div>
@@ -725,7 +757,11 @@ onMounted(async () => {
                       <ThumbsDown />
                     </button>
                     <button title="复制" @click="copyText(m.content)"><Copy /></button>
-                    <button v-if="m.sources" :title="m.sources" @click="showSources(m)">
+                    <button v-for="c in m.citations" :key="c.document + ':' + c.page" :title="c.title"
+                      :aria-label="c.title + ' 第 ' + c.page + ' 页'" @click="openPage(c.document, c.page)">
+                      <FileText />原页 {{ c.page }}
+                    </button>
+                    <button v-if="m.sources && !m.citations?.length" :title="m.sources" @click="showSources(m)">
                       <FileText />参考资料
                     </button>
                     <button
@@ -770,7 +806,7 @@ onMounted(async () => {
           <div class="composer">
             <div class="context-chips" v-if="source || intent !== 'auto'">
               <button v-if="source" type="button" :disabled="busy" @click="source = ''" aria-label="取消指定资料">
-                <FileText /><span>{{ files.find(f => f.id === source)?.title }}</span><X />
+                <FileText /><span>{{ files.find(f => f.id === source)?.title }}{{ sourcePage ? ' · 第 ' + sourcePage + ' 页' : '' }}</span><X />
               </button>
               <button v-if="intent !== 'auto'" type="button" :disabled="busy" @click="intent = 'auto'" aria-label="恢复自动讲解">
                 {{ intent === 'guided' ? '引导我思考' : intent === 'explain' ? '直接讲解' : '只提示一步' }}<X />
@@ -945,7 +981,7 @@ onMounted(async () => {
           后保存，下一次提问自动读取。
         </p>
         <p class="hint">
-          启用后，当前问题、相关课堂资料、当前分支的对话和允许读取的偏好将发往
+          启用后，当前问题、相关资料、主动附带的原页、当前分支的对话和允许读取的偏好将发往
           DeepSeek。请勿填写私密信息。
         </p>
         <button
@@ -1066,24 +1102,38 @@ onMounted(async () => {
           {{ course?.title }} ·
           {{
             teacher
-              ? '支持文字版 PDF、TXT、MD，单个文件最大 8 MB。学生可以查看全文。'
-              : '默认从本课资料选取相关段落，也可指定一份资料。'
+              ? '支持 PDF（含扫描件）、JPG、PNG、WebP、TXT 和 MD。限 8 MB、80 页。PPT 请先导出为 PDF。'
+              : '自动参考相关文字。想问图表或手写内容，请选择原页。'
           }}
         </p>
-        <button v-if="teacher" class="primary" @click="picker?.click()"><Upload />添加资料</button
-        ><input hidden ref="picker" type="file" accept=".pdf,.txt,.md" @change="(e) => submit(() => upload(e))" />
+        <template v-if="teacher">
+          <label>新资料可见范围
+            <select v-model="privateUpload">
+              <option :value="true">教师私有 · 不参与学生答疑</option>
+              <option :value="false">学生可见 · 开放原页和文字</option>
+            </select>
+          </label>
+          <p class="hint">上传后范围固定。体验身份可自由切换，仅用虚构资料。</p>
+          <button class="primary" @click="picker?.click()"><Upload />添加资料</button>
+          <input hidden ref="picker" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.md" @change="(e) => submit(() => upload(e))" />
+        </template>
         <p class="empty" v-if="!files.length">这节课还没有上传资料。</p>
         <button
           class="choice"
           v-for="file in files"
           :key="file.id"
-          @click="doc = file"
+          :aria-label="file.title"
+          :aria-description="teacher ? (file.private ? '教师私有' : '学生可见') : undefined"
+          @click="doc = file; startPage = 1"
           :class="{ selected: doc?.id === file.id }"
         >
-          <FileText /><b>{{ file.title }}</b
-          ><ChevronRight />
+          <FileText /><b>{{ file.title }}<small v-if="teacher"> · {{ file.private ? '教师私有' : '学生可见' }}</small></b>
+          <ChevronRight />
         </button>
-        <div v-if="doc" :key="doc.id" class="paper" tabindex="0" :aria-label="doc.title">{{ doc.content }}</div>
+        <PageReader v-if="doc?.pages && doc.kind !== 'text'" :key="doc.id + ':' + startPage"
+          :doc="doc" :start="startPage" :teacher="teacher" :configured="!!home?.configured"
+          @ask="selectPage" @saved="pageSaved" />
+        <div v-else-if="doc" :key="doc.id" class="paper" tabindex="0" :aria-label="doc.title">{{ doc.pages?.[0]?.text ?? doc.content }}</div>
         <div class="flex" v-if="!teacher && doc">
           <button
             @click="
@@ -1098,6 +1148,7 @@ onMounted(async () => {
             class="primary"
             @click="
               () => {
+                sourcePage = undefined
                 source = doc!.id
                 close()
               }

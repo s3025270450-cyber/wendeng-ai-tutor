@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import Boolean, ForeignKey, String, Text, create_engine, event, select
+from sqlalchemy import JSON, Boolean, ForeignKey, String, Text, create_engine, event, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 ROOT = Path(__file__).resolve().parent
@@ -64,6 +64,38 @@ class Material(Entity):
     content: Mapped[str] = mapped_column(Text)
 
 
+class Handout(Entity):
+    """Separate from legacy public materials so a rollback never publishes private files."""
+
+    __tablename__ = "handouts"
+    lesson_id: Mapped[str] = mapped_column(ForeignKey("lessons.id"), index=True)
+    title: Mapped[str]
+    private: Mapped[bool]
+    kind: Mapped[str]
+    original: Mapped[bytes] = mapped_column(deferred=True)
+    pages: Mapped[list[dict]] = mapped_column(JSON)
+    revision: Mapped[int] = mapped_column(default=1)
+
+    def as_dict(self):
+        return dict(
+            id=self.id,
+            title=self.title,
+            private=self.private,
+            kind=self.kind,
+            pages=self.pages,
+            revision=self.revision,
+            content="",
+        )
+
+
+def course_materials(db, lesson_id, *, include_private=False):
+    legacy = select(Material).where(Material.lesson_id == lesson_id)
+    files = select(Handout).where(Handout.lesson_id == lesson_id)
+    if not include_private:
+        files = files.where(Handout.private.is_(False))
+    return sorted([*db.scalars(legacy), *db.scalars(files)], key=lambda row: row.created)
+
+
 class Branch(Entity):
     __tablename__ = "branches"
     owner: Mapped[str] = mapped_column(index=True)
@@ -93,6 +125,22 @@ class Message(Entity):
     vote: Mapped[int] = mapped_column(default=0)
     shared: Mapped[bool] = mapped_column(default=False)
     note: Mapped[str] = mapped_column(Text, default="")
+
+    references: Mapped["PageReferences | None"] = relationship(lazy="joined")
+
+    def as_dict(self):
+        data = super().as_dict()
+        if self.references:
+            data["citations"] = self.references.items
+        return data
+
+
+class PageReferences(Base):
+    __tablename__ = "page_references"
+    message_id: Mapped[str] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    items: Mapped[list[dict]] = mapped_column(JSON)
 
 
 class TeachingRecord(Base):

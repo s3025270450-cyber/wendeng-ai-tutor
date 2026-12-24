@@ -27,12 +27,17 @@ export type Turn = {
   content: string
   engine: string
   status: string
+  citations?: { document: string; title: string; page: number }[]
   sources: string
   shared: boolean
   note: string
   vote: number
 }
-export type Doc = { id: string; title: string; content: string }
+export type Doc = {
+  id: string; title: string; content: string
+  private?: boolean; kind?: 'text' | 'pdf' | 'photo'; revision?: number
+  pages?: { text: string; checked: boolean }[]
+}
 export type Pref = { id: string; value: string; scope: string; revision: number }
 export type RecordQA = {
   scene?: Scene
@@ -140,7 +145,7 @@ type Call = { stage: string; model: string; status: string; elapsed_ms: number; 
 export type TeachingRecord = {
   version: string; status: string; intent: string; engine: string; elapsed_ms: number
   focus: { goal: string; attempts: number; listen: boolean; scaffold: boolean }
-  retrieval: { used: Reference[]; excluded: Reference[]; selected: boolean }
+  retrieval: { image?: { title: string; page: number }; used: Reference[]; excluded: Reference[]; selected: boolean }
   planner?: string; plan?: {
     teaching_goal: string; teaching_strategy: string; response_depth: string; confusion_point: string
     stop_at: string; demo_goal: string

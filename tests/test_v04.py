@@ -152,7 +152,7 @@ def test_private_decision_endpoint_and_missing_legacy(client, monkeypatch):
     assert client.get(url).status_code == 403
     assert client.get(url, headers={"X-Wendeng-Diagnostics": "wrong"}).status_code == 403
     info = trace(client, a)
-    assert info["version"] == "0.4.0" and info["lab"] == "methane"
+    assert info["version"] == "0.5.0" and info["lab"] == "methane"
     assert info["retrieval"]["used"] and info["retrieval"]["excluded"]
     assert "text" not in info["retrieval"]["used"][0] and not info["calls"]
     assert "teaching_strategy" not in client.get("/api/branches/" + b).text

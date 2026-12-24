@@ -13,7 +13,7 @@ import llm
 import pedagogy
 import scenes
 import science
-from storage import DATA, DB, Demonstration, Lesson, Material, SceneExtension
+from storage import DATA, DB, Demonstration, Lesson, SceneExtension, course_materials
 
 REVISIONS = DATA / "scene-revisions"
 
@@ -130,7 +130,7 @@ def router(teacher):
             if not course:
                 raise HTTPException(404, "课堂不存在")
             previous = lookup(db, lesson, body.previous) if body.previous else None
-            files = db.scalars(select(Material).where(Material.lesson_id == lesson))
+            files = course_materials(db, lesson)
             context = dict(
                 subject=course.subject,
                 lesson=course.title,

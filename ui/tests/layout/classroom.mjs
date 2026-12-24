@@ -139,7 +139,7 @@ export async function classroom() {
         return json({ branch: state.fork, messages: state.messages.slice(0,
           state.messages.findIndex(x => x.id === state.fork.head) + 1) })
       case 'GET /api/lessons/methane':
-        return json({ materials: [material], branches: student && state.branch ? [state.branch, state.fork].filter(Boolean) : [] })
+        return json({ materials: state.handouts ?? [material], branches: student && state.branch ? [state.branch, state.fork].filter(Boolean) : [] })
       case 'GET /api/lessons/methane/report':
         return json({ students: last ? 1 : 0, questions: state.messages.length / 2, topics: [],
           shared: last?.shared ? [{ id: last.id, question: state.messages.at(-2).content,
@@ -166,6 +166,10 @@ export async function classroom() {
         const n = state.messages.length / 2 + 1
         const q = turn('q' + n, 'user', data.text)
         const a = turn('a' + n, 'assistant', state.reply)
+        if (data.material_page) {
+          a.sources = state.handouts[0].title
+          a.citations = [{ document: data.material, title: a.sources, page: data.material_page }]
+        }
         if (state.withScene) a.scene = state.spatial || scene
         state.question = data
         state.messages.push(q)

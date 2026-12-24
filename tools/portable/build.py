@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 # https://www.python.org/downloads/release/python-31317/ (Windows embeddable package x64)
 PYTHON_SHA256 = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
-MODULES = "agent app diagnostics lesson_flow llm pedagogy samples scenes science storage studio trial".split()
+MODULES = "agent app diagnostics handouts lesson_flow llm pedagogy samples scenes science storage studio trial".split()
 CONFIG = b"DEEPSEEK_API_KEY=\r\n"
 START = r"""@echo off
 setlocal

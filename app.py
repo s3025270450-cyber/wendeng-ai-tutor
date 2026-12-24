@@ -1,6 +1,5 @@
 """Local trial with three synthetic profiles. No real school accounts."""
 
-import io
 import json
 import os
 import secrets
@@ -11,11 +10,10 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from pypdf import PdfReader
 from sqlalchemy import select, update
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
@@ -24,6 +22,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import agent
 import diagnostics
+import handouts
 import lesson_flow
 import llm
 import pedagogy
@@ -35,11 +34,14 @@ from storage import (
     PEOPLE,
     ROOT,
     Branch,
+    Handout,
     Lesson,
     Material,
     Message,
+    PageReferences,
     Preference,
     TeachingRecord,
+    course_materials,
     initialize,
     now,
     path,
@@ -154,14 +156,6 @@ def preferences(db, me):
     )
 
 
-def materials(db, lesson_id):
-    return list(
-        db.scalars(
-            select(Material).where(Material.lesson_id == lesson_id).order_by(Material.created)
-        )
-    )
-
-
 class Input(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
@@ -224,6 +218,7 @@ class Ask(Input):
     text: str = Field(min_length=1, max_length=4000)
     head: str | None
     material: str | None = None
+    material_page: int | None = Field(default=None, ge=1, le=80)
 
 
 class Feedback(Input):
@@ -326,49 +321,95 @@ def detail(lesson: str, me=Depends(identity)):
             .order_by(Branch.updated.desc())
         )
         return dict(
-            materials=[m.as_dict() for m in materials(db, lesson)],
+            materials=[
+                m.as_dict() for m in course_materials(db, lesson, include_private=me == "teacher")
+            ],
             branches=[b.as_dict() for b in branches],
         )
 
 
-def extract(filename, data):
-    ext = Path(filename).suffix.lower()
-    try:
-        if ext in (".md", ".txt"):
-            content = data.decode("utf-8-sig")
-        elif ext == ".pdf":
-            doc = PdfReader(io.BytesIO(data))
-            require(
-                not doc.is_encrypted and len(doc.pages) <= 80,
-                "仅接收未加密、80 页内的 PDF",
-                422,
-            )
-            pages = [(p.extract_text() or "").strip() for p in doc.pages]
-            content = "\n\n".join(f"第 {i + 1} 页\n{p}" for i, p in enumerate(pages) if p)
-        else:
-            raise HTTPException(415, "支持 PDF 或 UTF-8 的 TXT、MD 文件")
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(422, "无法解析文件，请换用可复制文字的 PDF 或 UTF-8 文本") from None
-    content = content.strip().replace("\x00", "")
-    require(content, "未提取到文字，暂不支持扫描件", 422)
-    require(len(content) <= 160000, "文字超出 16 万字，请拆分文件", 413)
-    return content
-
-
 @app.post("/api/lessons/{lesson}/materials")
-async def upload(lesson: str, file: UploadFile, me=Depends(teacher)):
+async def upload(
+    lesson: str, file: UploadFile, private: bool | None = Form(None), me=Depends(teacher)
+):
+    with DB() as db:
+        require(db.get(Lesson, lesson))
     data = await file.read(8 * 1024 * 1024 + 1)
     require(len(data) <= 8 * 1024 * 1024, "文件超过 8 MB", 413)
-    title = Path(file.filename or "资料.txt").name[:120]
-    content = await run_in_threadpool(extract, title, data)
+    title = Path(file.filename or "资料.txt").name.replace("\x00", "")[:120]
+    kind, pages = await run_in_threadpool(handouts.ingest, title, data)
+    # Preserve legacy TXT/MD uploads. Raw page images require explicit sharing.
+    if private is None:
+        private = kind != "text"
     with DB.begin() as db:
-        require(db.get(Lesson, lesson))
-        row = Material(lesson_id=lesson, title=title, content=content)
+        if kind == "text" and not private:
+            row = Material(lesson_id=lesson, title=title, content=pages[0]["text"])
+        else:
+            row = Handout(
+                lesson_id=lesson,
+                title=title,
+                kind=kind,
+                pages=pages,
+                private=private,
+                original=data,
+            )
         db.add(row)
         db.flush()
         return row.as_dict()
+
+
+def page_record(db, key, number, me, lesson=None):
+    doc = db.get(Handout, key)
+    require(
+        doc
+        and (not doc.private or me == "teacher")
+        and (lesson is None or doc.lesson_id == lesson)
+        and doc.kind != "text"
+        and 1 <= number <= len(doc.pages),
+        "找不到指定原页",
+    )
+    return doc
+
+
+def page_bytes(key, number, me, branch=None):
+    with DB() as db:
+        lesson = owned(db, Branch, branch, me).lesson_id if branch else None
+        doc = page_record(db, key, number, me, lesson)
+        kind, data = doc.kind, doc.original
+    return handouts.render(kind, data, number)
+
+
+@app.get("/api/materials/{key}/pages/{number}")
+def preview_page(key: str, number: int, me=Depends(identity)):
+    return Response(page_bytes(key, number, me), media_type="image/jpeg")
+
+
+@app.post("/api/materials/{key}/pages/{number}/recognize")
+async def recognize_page(key: str, number: int, me=Depends(teacher)):
+    data = await run_in_threadpool(page_bytes, key, number, me)
+    return {"text": await handouts.recognize(data)}
+
+
+class PageEdit(Input):
+    text: str = Field(min_length=1, max_length=handouts.MAX_CHARS)
+    revision: int = Field(ge=1)
+
+
+@app.put("/api/materials/{key}/pages/{number}")
+def save_page(key: str, number: int, body: PageEdit, me=Depends(teacher)):
+    with DB.begin() as db:
+        doc = page_record(db, key, number, me)
+        pages = list(doc.pages)
+        require("\x00" not in body.text, "文字包含无效字符", 422)
+        pages[number - 1] = {"text": body.text, "checked": True}
+        handouts.check_size(pages)
+        saved = db.execute(
+            update(Handout)
+            .where(Handout.id == key, Handout.revision == body.revision)
+            .values(pages=pages, revision=body.revision + 1)
+        )
+        require(saved.rowcount == 1, "资料已被更新，请重新打开后再校对", 409)
+        return doc.as_dict()
 
 
 @app.post("/api/lessons/{lesson}/branches")
@@ -567,11 +608,17 @@ def append(db, branch, **fields):
 
 @app.post("/api/branches/{key}/chat")
 async def chat(key: str, body: Ask, me=Depends(student)):
+    image = None
+    if body.material_page:
+        require(body.material, "请选择资料", 422)
+        data = await run_in_threadpool(page_bytes, body.material, body.material_page, me, key)
+        require(llm.settings()[0], "原页提问需要配置 DeepSeek，可改用已校对的资料文字", 409)
+        image = handouts.image_block(data)
     with DB.begin() as db:
         b = owned(db, Branch, key, me)
         require(b.head == body.head, "对话已更新，请刷新后再发送", 409)
         course = db.get(Lesson, b.lesson_id)
-        files = materials(db, course.id)
+        files = course_materials(db, course.id)
         require(
             not body.material or any(m.id == body.material for m in files),
             "找不到所选资料",
@@ -616,8 +663,30 @@ async def chat(key: str, body: Ask, me=Depends(student)):
             )
         )
         messages, sources = agent.build_context(
-            course, b, history, preferences(db, me), files, body.material, focus=focus, run=run
+            course,
+            b,
+            history,
+            preferences(db, me),
+            files,
+            body.material,
+            focus=focus,
+            run=run,
+            page_number=body.material_page,
         )
+        citations = []
+        for entry in run.outcome["retrieval"]["used"]:
+            if "document" in entry:
+                citation = {field: entry[field] for field in ("document", "title", "page")}
+                if citation not in citations:
+                    citations.append(citation)
+        if image:
+            title = next(f.title for f in files if f.id == body.material)
+            sources = [title]
+            citations = [dict(document=body.material, title=title, page=body.material_page)]
+            run.outcome["retrieval"]["image"] = citations[0]
+            context = json.loads(messages[1]["content"])
+            context["original_page"] = dict(title=title, page=body.material_page)
+            messages[1]["content"] = json.dumps(context, ensure_ascii=False)
         if (
             previous
             and focus.kind == "methane"
@@ -643,7 +712,12 @@ async def chat(key: str, body: Ask, me=Depends(student)):
         token = diagnostics.current.set(run)
         try:
             async for event in agent.graph.astream(
-                {"messages": messages, "intent": body.intent, "previous": previous},
+                {
+                    "messages": messages,
+                    "intent": body.intent,
+                    "previous": previous,
+                    "page_image": image,
+                },
                 stream_mode="custom",
             ):
                 if event["type"] == "scene":
@@ -687,6 +761,8 @@ async def chat(key: str, body: Ask, me=Depends(student)):
                         == "clarify",
                     )
                 )
+                if citations and not error:
+                    answer.references = PageReferences(items=citations)
                 item = answer.as_dict()
                 if raw and not error:
                     db.add(
