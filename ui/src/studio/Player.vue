@@ -50,6 +50,7 @@ const readings = computed(() =>
     return r.label + ' ' + fmt(calc(r.value, vars.value)) + unit
   }),
 )
+let resizeFrame = 0
 let raf = 0,
   then = 0,
   observer: ResizeObserver | undefined
@@ -182,7 +183,10 @@ async function expand() {
 watch(() => props.scene, reset, { immediate: true })
 watch([vars, cam], draw, { deep: true, flush: 'post' })
 onMounted(() => {
-  observer = new ResizeObserver(draw)
+  observer = new ResizeObserver(() => {
+    cancelAnimationFrame(resizeFrame)
+    resizeFrame = requestAnimationFrame(draw)
+  })
   observer.observe(canvas.value!)
   document.addEventListener('fullscreenchange', sync)
   observer.observe(fontProbe.value!)
@@ -191,6 +195,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   observer?.disconnect()
+  cancelAnimationFrame(resizeFrame)
   halt()
   panel.value?.close()
   document.removeEventListener('fullscreenchange', sync)

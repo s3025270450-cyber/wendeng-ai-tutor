@@ -1,8 +1,10 @@
 """Local trial with three synthetic profiles. No real school accounts."""
 
+import asyncio
 import json
 import os
 import secrets
+import sqlite3
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
@@ -15,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
@@ -22,6 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import agent
 import diagnostics
+import extraction
 import handouts
 import lesson_flow
 import llm
@@ -48,11 +52,37 @@ from storage import (
     uid,
 )
 
+platform_mode = bool(getattr(trial.active, "platform", False))
+if platform_mode:
+    import accounts
+    import hubdb
+    import study
+
+
+def personal():
+    return platform_mode and accounts.personal()
+
+
+def visitor():
+    return trial.guest.get() is not None or (platform_mode and accounts.guest())
+
 
 @asynccontextmanager
 async def lifespan(app):
-    initialize()
-    yield
+    if platform_mode:
+        hubdb.migrate()
+        task = asyncio.create_task(accounts.housekeeping())
+    else:
+        initialize()
+    try:
+        yield
+    finally:
+        if platform_mode:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await extraction.shutdown()
+        for key in list(getattr(trial.active, "rooms", {})):
+            trial.active.close_room(key)
 
 
 app = FastAPI(title="问灯", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -99,6 +129,16 @@ async def same_origin(request: Request, call_next):
     return result
 
 
+@app.exception_handler(OperationalError)
+async def guest_storage_error(request, exc):
+    if (
+        trial.guest.get() is not None
+        and getattr(exc.orig, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL
+    ):
+        return JSONResponse({"detail": "访客课堂空间已满，请删除部分资料或退出后重新体验"}, 413)
+    raise exc
+
+
 def require(ok, detail="记录不存在", status=404):
     if not ok:
         raise HTTPException(status, detail)
@@ -106,6 +146,8 @@ def require(ok, detail="记录不存在", status=404):
 
 @app.middleware("http")
 async def private_api(request: Request, call_next):
+    if platform_mode:
+        return await accounts.guard(request, call_next)
     if (
         trial.active
         and request.url.path.startswith("/api/")
@@ -113,12 +155,30 @@ async def private_api(request: Request, call_next):
         and not request.session.get("admitted")
     ):
         return JSONResponse({"detail": "请输入体验码"}, 401, headers={"Cache-Control": "no-store"})
+    if (
+        trial.active
+        and request.session.get("admitted") == "guest"
+        and request.url.path != "/api/enter"
+    ):
+        room = trial.active.rooms.get(request.session.get("room"))
+        if room is None:
+            request.session.clear()
+            if request.url.path.startswith("/api/"):
+                return JSONResponse({"detail": "访客体验已结束，请重新进入"}, 401)
+        else:
+            if request.url.path.startswith("/api/review/"):
+                return JSONResponse({"detail": "访客无法访问评测"}, 403)
+            token = trial.guest.set(room)
+            try:
+                return await call_next(request)
+            finally:
+                trial.guest.reset(token)
     return await call_next(request)
 
 
 app.add_middleware(
     SessionMiddleware,
-    secret_key=secrets.token_hex(32),
+    secret_key=os.environ["WD_SECRET"] if platform_mode else secrets.token_hex(32),
     session_cookie="__Host-wendeng" if trial.active else "wendeng_demo",
     https_only=bool(trial.active),
     max_age=int(getattr(trial.active, "lifetime", 7200)) if trial.active else 1209600,
@@ -126,7 +186,15 @@ app.add_middleware(
 )
 
 
+if platform_mode:
+    accounts.install(app)
+    app.include_router(study.router)
+
+
 def identity(request: Request):
+    if platform_mode:
+        require(hubdb.principal.get(), "请登录", 401)
+        return "lin" if personal() else request.session.get("person", "teacher")
     if trial.active and not request.session.get("admitted"):
         raise HTTPException(401, "请输入体验码")
     return request.session.get("person", "teacher" if trial.active else "lin")
@@ -139,6 +207,11 @@ def student(me=Depends(identity)):
 
 def teacher(me=Depends(identity)):
     require(me == "teacher", "仅教师可操作", 403)
+    return me
+
+
+def manager(me=Depends(identity)):
+    require(personal() or me == "teacher", "仅资料管理者可操作", 403)
     return me
 
 
@@ -174,13 +247,23 @@ async def enter(request: Request, body: Entry):
         "体验码无效或尝试过多，请稍后再试",
         403,
     )
+    if request.session.get("room"):
+        trial.active.close_room(request.session["room"])
     request.session.clear()
-    request.session["admitted"] = True
+    if trial.active.guest_code and body.code == trial.active.guest_code:
+        request.session.update(admitted="guest", room=trial.active.open_room(), person="lin")
+    else:
+        request.session["admitted"] = True
     return {"ok": True}
 
 
 @app.post("/api/leave")
-def leave(request: Request):
+async def leave(request: Request):
+    if platform_mode:
+        accounts.logout(request)
+        return {"ok": True}
+    if trial.guest.get() is not None:
+        trial.active.close_room(request.session["room"])
     request.session.clear()
     return {"ok": True}
 
@@ -219,6 +302,8 @@ class Ask(Input):
     head: str | None
     material: str | None = None
     material_page: int | None = Field(default=None, ge=1, le=80)
+    material_part: int | None = Field(default=None, ge=1, le=160000)
+    material_revision: int | None = Field(default=None, ge=1)
 
 
 class Feedback(Input):
@@ -231,6 +316,8 @@ class Note(Input):
 
 
 def review_key():
+    if personal() or trial.guest.get() is not None:
+        return ""
     key = os.getenv("WENDENG_DIAGNOSTICS_KEY", "")
     return key if len(key) >= 32 and key.isascii() and key.isprintable() else ""
 
@@ -267,9 +354,20 @@ def home(me=Depends(identity)):
         key, model = llm.settings()
         return dict(
             me=me,
-            people=PEOPLE,
+            people={
+                "lin": dict(
+                    name=hubdb.principal.get()["nickname"] or "临时访客",
+                    initial=(hubdb.principal.get()["nickname"] or "访")[0],
+                    role="student",
+                )
+            }
+            if personal()
+            else PEOPLE,
+            account=accounts.profile() if platform_mode else None,
             invited=bool(trial.active),
-            review_available=bool(getattr(trial.active, "review_available", False)),
+            guest=bool(visitor()),
+            review_available=trial.guest.get() is None
+            and bool(getattr(trial.active, "review_available", False)),
             version=pedagogy.VERSION,
             model=model if key else "本地演示",
             configured=bool(key),
@@ -280,19 +378,21 @@ def home(me=Depends(identity)):
 
 @app.post("/api/demo/{person}")
 def switch(person: str, request: Request, me=Depends(identity)):
-    require(person in PEOPLE)
+    require(not personal() and person in PEOPLE, "不能切换身份", 403)
     request.session["person"] = person
     return {"ok": True}
 
 
 @app.post("/api/lessons")
-def create(body: LessonForm, me=Depends(teacher)):
+def create(body: LessonForm, me=Depends(manager)):
+    if platform_mode:
+        hubdb.meter("lesson")
     with DB.begin() as db:
         topics = [s[:20].replace("|", "") for s in body.topics if s]
         row = Lesson(
             title=body.title,
             subject=body.subject,
-            teacher=PEOPLE[me]["name"],
+            teacher="我的资料" if personal() else PEOPLE[me]["name"],
             day=body.day.isoformat(),
             theme={"化学": "chem", "数学": "math", "物理": "physics"}.get(body.subject, "general"),
             topics="|".join(topics) or body.title,
@@ -322,7 +422,14 @@ def detail(lesson: str, me=Depends(identity)):
         )
         return dict(
             materials=[
-                m.as_dict() for m in course_materials(db, lesson, include_private=me == "teacher")
+                dict(m.as_dict(teacher=me == "teacher" or personal()), lesson_id=m.lesson_id)
+                if isinstance(m, Handout)
+                else m.as_dict()
+                for m in (
+                    study.files(db, lesson)
+                    if personal()
+                    else course_materials(db, lesson, include_private=me == "teacher")
+                )
             ],
             branches=[b.as_dict() for b in branches],
         )
@@ -330,12 +437,18 @@ def detail(lesson: str, me=Depends(identity)):
 
 @app.post("/api/lessons/{lesson}/materials")
 async def upload(
-    lesson: str, file: UploadFile, private: bool | None = Form(None), me=Depends(teacher)
+    lesson: str, file: UploadFile, private: bool | None = Form(None), me=Depends(manager)
 ):
     with DB() as db:
         require(db.get(Lesson, lesson))
     data = await file.read(8 * 1024 * 1024 + 1)
     require(len(data) <= 8 * 1024 * 1024, "文件超过 8 MB", 413)
+    if visitor():
+        require(len(data) <= 2 * 1024 * 1024, "访客体验限 2 MB 以内的小文件", 413)
+    if platform_mode:
+        hubdb.meter("upload")
+    if personal():
+        private = False
     title = Path(file.filename or "资料.txt").name.replace("\x00", "")[:120]
     kind, pages = await run_in_threadpool(handouts.ingest, title, data)
     # Preserve legacy TXT/MD uploads. Raw page images require explicit sharing.
@@ -363,7 +476,11 @@ def page_record(db, key, number, me, lesson=None):
     require(
         doc
         and (not doc.private or me == "teacher")
-        and (lesson is None or doc.lesson_id == lesson)
+        and (
+            lesson is None
+            or doc.lesson_id == lesson
+            or (personal() and study.linked(db, key, lesson))
+        )
         and doc.kind != "text"
         and 1 <= number <= len(doc.pages),
         "找不到指定原页",
@@ -375,7 +492,7 @@ def page_bytes(key, number, me, branch=None):
     with DB() as db:
         lesson = owned(db, Branch, branch, me).lesson_id if branch else None
         doc = page_record(db, key, number, me, lesson)
-        kind, data = doc.kind, doc.original
+        kind, data = extraction.page_source(db, doc, number)
     return handouts.render(kind, data, number)
 
 
@@ -385,7 +502,8 @@ def preview_page(key: str, number: int, me=Depends(identity)):
 
 
 @app.post("/api/materials/{key}/pages/{number}/recognize")
-async def recognize_page(key: str, number: int, me=Depends(teacher)):
+async def recognize_page(key: str, number: int, me=Depends(manager)):
+    extraction.ensure_idle(key)
     data = await run_in_threadpool(page_bytes, key, number, me)
     return {"text": await handouts.recognize(data)}
 
@@ -396,24 +514,75 @@ class PageEdit(Input):
 
 
 @app.put("/api/materials/{key}/pages/{number}")
-def save_page(key: str, number: int, body: PageEdit, me=Depends(teacher)):
+async def save_page(key: str, number: int, body: PageEdit, me=Depends(manager)):
+    extraction.ensure_idle(key)
     with DB.begin() as db:
         doc = page_record(db, key, number, me)
-        pages = list(doc.pages)
+        pages = doc.review_pages
         require("\x00" not in body.text, "文字包含无效字符", 422)
         pages[number - 1] = {"text": body.text, "checked": True}
-        handouts.check_size(pages)
-        saved = db.execute(
-            update(Handout)
-            .where(Handout.id == key, Handout.revision == body.revision)
-            .values(pages=pages, revision=body.revision + 1)
-        )
-        require(saved.rowcount == 1, "资料已被更新，请重新打开后再校对", 409)
-        return doc.as_dict()
+        extraction.store(db, doc, pages, body.revision)
+        return doc.as_dict(teacher=True)
+
+
+class BatchRevision(Input):
+    revision: int = Field(ge=1)
+
+
+@app.get("/api/materials/{key}/batch")
+async def batch_status(key: str, revision: int = 0, me=Depends(manager)):
+    with DB() as db:
+        return extraction.status(extraction.visual(db, key), revision)
+
+
+@app.post("/api/materials/{key}/batch")
+async def start_batch(key: str, body: BatchRevision, me=Depends(manager)):
+    with DB() as db:
+        doc = extraction.visual(db, key)
+        extraction.start(doc, body.revision)
+        return extraction.status(doc, body.revision)
+
+
+@app.post("/api/materials/{key}/batch/stop")
+async def stop_batch(key: str, me=Depends(manager)):
+    with DB() as db:
+        doc = extraction.visual(db, key)
+        if extraction.running(key):
+            extraction.jobs[key].stopping = True
+        return extraction.status(doc)
+
+
+@app.post("/api/materials/{key}/batch/confirm")
+async def confirm_batch(key: str, body: BatchRevision, me=Depends(manager)):
+    extraction.ensure_idle(key)
+    with DB.begin() as db:
+        doc = extraction.visual(db, key)
+        pages = [
+            {"text": p["draft"], "checked": True} if p.get("draft") and not p["checked"] else p
+            for p in doc.review_pages
+        ]
+        require(pages != doc.pages, "没有待确认的识别稿", 409)
+        extraction.store(db, doc, pages, body.revision)
+        return extraction.status(doc)
+
+
+@app.delete("/api/lessons/{lesson}/materials/{key}")
+async def delete_material(lesson: str, key: str, me=Depends(manager)):
+    extraction.ensure_idle(key)
+    with DB.begin() as db:
+        doc = db.get(Handout, key) or db.get(Material, key)
+        require(doc and doc.lesson_id == lesson, "资料不存在或已经删除")
+        db.delete(doc)
+    extraction.jobs.pop(key, None)
+    if room := trial.guest.get():
+        room.extractions.discard(key)
+    return {"ok": True}
 
 
 @app.post("/api/lessons/{lesson}/branches")
 def new_conversation(lesson: str, me=Depends(student)):
+    if platform_mode:
+        hubdb.meter("branch")
     with DB.begin() as db:
         require(db.get(Lesson, lesson))
         row = Branch(owner=me, lesson_id=lesson, title="新会话")
@@ -443,6 +612,8 @@ def options(key: str, body: Options, me=Depends(student)):
 
 @app.post("/api/branches/{key}/fork")
 def fork(key: str, body: Fork, me=Depends(student)):
+    if platform_mode:
+        hubdb.meter("branch")
     with DB.begin() as db:
         parent = owned(db, Branch, key, me)
         require(
@@ -532,6 +703,7 @@ def feedback(key: str, body: Feedback, me=Depends(student)):
         if body.vote is not None:
             m.vote = body.vote
         if body.shared is not None:
+            require(not personal(), "个人空间不支持分享给教师", 403)
             m.shared = body.shared
         return m.as_dict()
 
@@ -618,11 +790,25 @@ async def chat(key: str, body: Ask, me=Depends(student)):
         b = owned(db, Branch, key, me)
         require(b.head == body.head, "对话已更新，请刷新后再发送", 409)
         course = db.get(Lesson, b.lesson_id)
-        files = course_materials(db, course.id)
+        files = study.files(db, course.id) if personal() else course_materials(db, course.id)
         require(
             not body.material or any(m.id == body.material for m in files),
             "找不到所选资料",
         )
+        if body.material_part:
+            require(personal() and body.material and not body.material_page, "请重新选择段落", 422)
+            doc = next(f for f in files if f.id == body.material)
+            require(
+                getattr(doc, "revision", 1) == body.material_revision,
+                "资料已更新，请重新选择段落",
+                409,
+            )
+            segment = next(
+                (p for p in study.reader.pieces(doc) if p.part == body.material_part), None
+            )
+            require(segment and segment.text, "找不到此段文字，请检查原文", 422)
+        if platform_mode:
+            hubdb.meter("question")
         if not b.head and b.title == "新会话":
             b.title = body.text.replace("\n", " ")[:24]
         q = append(
@@ -632,6 +818,8 @@ async def chat(key: str, body: Ask, me=Depends(student)):
             content=body.text,
             topic=agent.classify(course, body.text),
         )
+        if personal():
+            study.remember(db, b, q)
         history = path(db, b)
         clarifications = set(
             db.scalars(
@@ -672,17 +860,25 @@ async def chat(key: str, body: Ask, me=Depends(student)):
             focus=focus,
             run=run,
             page_number=body.material_page,
+            library=personal(),
+            material_part=body.material_part,
         )
         citations = []
         for entry in run.outcome["retrieval"]["used"]:
             if "document" in entry:
                 citation = {field: entry[field] for field in ("document", "title", "page")}
+                if personal():
+                    citation.update(
+                        part=entry["part"], revision=entry["revision"], heading=entry["heading"]
+                    )
                 if citation not in citations:
                     citations.append(citation)
         if image:
             title = next(f.title for f in files if f.id == body.material)
             sources = [title]
-            citations = [dict(document=body.material, title=title, page=body.material_page)]
+            citations = [
+                dict(document=body.material, title=title, page=body.material_page, image=True)
+            ]
             run.outcome["retrieval"]["image"] = citations[0]
             context = json.loads(messages[1]["content"])
             context["original_page"] = dict(title=title, page=body.material_page)

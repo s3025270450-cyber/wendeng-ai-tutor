@@ -273,7 +273,7 @@ small {
 }
 .profile > svg,
 .mem small,
-.choice > svg:last-child {
+.choice > svg:last-child:not(:first-child) {
   margin-left: auto;
 }
 .mem {
@@ -703,17 +703,18 @@ textarea {
   backdrop-filter: blur(3px);
 }
 .overlay {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   height: 100vh;
   height: 100dvh;
-  place-items: center;
   padding: calc(max(var(--safe-top), var(--covered-top, 0px)) + 12px)
     calc(var(--safe-end) + 12px) calc(max(var(--safe-bottom), var(--covered-bottom, 0px)) + 12px)
     calc(var(--safe-start) + 12px);
-  grid-template-rows: minmax(0, 1fr);
 }
 .dialog {
+  min-height: 0;
   position: relative;
   width: min(34rem, 100%);
   max-height: 100%;
@@ -1184,3 +1185,13 @@ aside .row, .new, .dialog button, .teacher .plain, .label button {
 }
 .notice { bottom: max(12px, var(--safe-bottom)); max-height: 40dvh; overflow: auto; pointer-events: none }
 .notice button { pointer-events: auto; flex: none }
+
+.quick-role.my-account {display:flex; flex:none; color:var(--green); background:var(--mint); align-items:center; gap:.2rem; font-size:var(--label)}
+.quick-role.my-account svg{width:1em}
+@media(max-width:400px){.quick-role.my-account svg{display:none}}
+
+.study-tools {display:flex;gap:.5rem;flex-wrap:wrap;margin:.25rem 0 1rem}
+.study-tools button {border:1px solid #cbdfd7;background:white;color:var(--green);min-height:var(--touch);font-size:var(--label);flex:1;padding:.45rem;white-space:nowrap}
+.recall-link {max-width:100%;font-size:var(--label);color:var(--green);margin-bottom:.3rem}
+.recall-link span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dialog:has(.shelf){width:min(43rem,100%)}

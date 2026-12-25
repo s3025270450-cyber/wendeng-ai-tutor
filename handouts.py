@@ -127,6 +127,6 @@ async def recognize(data):
         ).strip()
     except llm.ModelError as exc:
         raise HTTPException(502, str(exc)) from None
-    if not result or len(result) > MAX_CHARS:
+    if not result or "\x00" in result or len(result) > MAX_CHARS:
         raise HTTPException(422, "未取得有效识别结果，请尝试裁切或手动录入")
     return result

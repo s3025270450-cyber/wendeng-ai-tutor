@@ -3,13 +3,18 @@
 import secrets
 import time
 from collections import deque
+from contextvars import ContextVar
 from threading import Lock
+
+# async tasks and Starlette threadpool calls inherit the requesting classroom.
+guest = ContextVar("guest", default=None)
 
 
 class Trial:
     def __init__(self, host, code, lifetime=7200, limit=60):
         self.host = host
         self.code = code
+        self.guest_code = ""
         self.lifetime = lifetime
         self.end = time.monotonic() + lifetime
         self.remaining = limit
@@ -22,7 +27,10 @@ class Trial:
             self.failures.popleft()
         if len(self.failures) >= 12:
             return False
-        if not secrets.compare_digest(self.code.encode(), code.strip().encode()):
+        candidate = code.strip().encode()
+        owner = secrets.compare_digest(self.code.encode(), candidate)
+        visitor = secrets.compare_digest(self.guest_code.encode(), candidate)
+        if not owner and not (self.guest_code and visitor):
             self.failures.append(now)
             return False
         return True

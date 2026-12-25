@@ -33,7 +33,13 @@ import {
   ChartSpline,
   NotebookPen,
 } from '@lucide/vue'
-import { locked, notice, alertUser, invalidateRequests, api, ask, fail } from './api'
+import PhotoBatch from './PhotoBatch.vue'
+import Shelf from './Shelf.vue'
+import Journal from './Journal.vue'
+import { History } from '@lucide/vue'
+import Access from './Access.vue'
+import Account from './Account.vue'
+import { platform, locked, notice, alertUser, invalidateRequests, api, ask, fail } from './api'
 import ModalShell from './ModalShell.vue'
 import { diagnostics, type TeachingRecord } from './api'
 import DecisionView from './DecisionView.vue'
@@ -91,6 +97,7 @@ async function enter() {
     locked.value = false
     notice.value = ''
     await start()
+    if (home.value?.guest && !home.value?.account) alertUser('临时空间 · 退出或满 2 小时后清空')
   } catch (e) {
     fail(e)
   } finally {
@@ -108,6 +115,7 @@ const home = ref<Home>(),
   branches = ref<Branch[]>([]),
   active = ref<Branch>(),
   turns = ref<Turn[]>([])
+const personal = computed(()=> !!home.value?.account && !home.value.account.admin)
 const teacher = computed(() => home.value?.me === 'teacher')
 const reviewURL = computed(() =>
   home.value?.review_available
@@ -135,7 +143,10 @@ const input = ref<HTMLTextAreaElement>(),
   startPage = ref(1),
   privateUpload = ref(true),
   doc = ref<Doc>()
-watch(source, id => { if (!id) sourcePage.value = undefined }, { flush: 'sync' })
+const segment=ref<{part:number;revision:number}>()
+const readingStart=ref<{id:string;part:number;page?:number;revision?:number}>()
+const journalAvailable=computed(()=>personal.value && !home.value?.guest)
+watch(source, () => { sourcePage.value=undefined;segment.value=undefined }, { flush: 'sync' })
 const sharing = ref<Turn>(),
   selected = ref<RecordQA>(),
   note = ref(''),
@@ -273,6 +284,7 @@ async function choose(l: Lesson) {
     files.value = []
     branches.value = []
     source.value = ''
+    sourcePage.value = undefined
     turns.value = []
     active.value = undefined
     resetComposer()
@@ -292,6 +304,7 @@ async function choose(l: Lesson) {
 let navigation = 0
 async function view(b: Branch) {
   if (busy.value) return
+  if (!loading.value) menu.value = false
   const n = ++navigation
   loading.value = true
   try {
@@ -299,7 +312,6 @@ async function view(b: Branch) {
     if (n !== navigation || d.branch.lesson_id !== course.value?.id) return
     active.value = d.branch
     turns.value = d.messages
-    menu.value = false
     resetComposer()
     source.value = ''
     await bottom()
@@ -350,9 +362,49 @@ async function options(data: Partial<Branch>) {
   active.value = b
   branches.value = branches.value.map((x) => (x.id === b.id ? b : x))
 }
-async function send() {
+// Recommend a page locally. The student always sees the preview before sending any image.
+function suggestedPage(file: Doc, question: string) {
+  const pages = file.pages!
+  const explicit = question.match(/第\s*(\d+)\s*页/)
+  const tokens = question.toLowerCase().match(/[a-z0-9]{2,}/g)
+  const terms = new Set([...(tokens ?? []).filter(Boolean),
+    ...Array.from(question.matchAll(/(?=([\u4e00-\u9fff]{2}))/g), x => x[1]!)])
+  const scores = pages.map((p, i) => {
+    if (explicit && Number(explicit[1]) !== i + 1) return -1
+    const text = p.text.toLowerCase()
+    let score = 0
+    for (const term of terms) if (text.includes(term)) score++
+    if (/【图表|图\s*\d|示意图|插图/.test(text)) score += 2
+    if (/模型|3d|三维/i.test(question) && /【图表[^】\n]*模型|3d\s*模型/i.test(text)) score += 5
+    return score
+  })
+  const score = Math.max(...scores)
+  return { file, page: scores.indexOf(score) + 1, score }
+}
+function sendWithPage() {
+  if (!doc.value) return
+  segment.value=undefined
+  source.value = doc.value.id
+  sourcePage.value = startPage.value
+  close()
+  void send()
+}
+async function send(textOnly = false) {
   if (busy.value || loading.value) return
   if (!draft.value.trim()) return
+  if (!textOnly && !segment.value && !sourcePage.value && home.value?.configured &&
+      /图片|这张图|这个图|图中|图上|图里|示意图|图表|手写|板书|插图|配图|截图|(?:ppt|课件|原页|资料|课上|课堂|这节课|上课|看到|看过|教材|书上|讲义).{0,36}模型/i.test(draft.value) &&
+      !/不要发图|不附图|纯文字|只[用发看]文字|(?:画|做|生成)(?:一?[张幅个份])?(?:图|示意图)/.test(draft.value)) {
+    const candidates = files.value.filter(f => (!source.value || f.id === source.value) && f.pages?.length && f.kind !== 'text')
+    if (candidates.length) {
+      const best = candidates.map(file => suggestedPage(file, draft.value))
+        .reduce((a, b) => b.score > a.score ? b : a)
+      doc.value = best.file
+      startPage.value = best.page
+      open('attach-page')
+      return
+    }
+  }
   busy.value = true
   void bottom()
   if (matchMedia('(pointer: coarse)').matches) input.value?.blur()
@@ -361,18 +413,19 @@ async function send() {
     related = demoMessage.value,
     prefix = demoPrefix.value,
     page = sourcePage.value,
+    part = segment.value,
     material = source.value || null
   progress.value = '正在整理思路…'
   let sent = false
   try {
     if (!active.value) await createChat(false)
     resetComposer()
-    if (page) source.value = ''
+    if (page || part) source.value = ''
     stream.value = ''
     engine.value = ''
     await ask(
       active.value!.id,
-      { text, head: active.value!.head, material, material_page: page, intent: mode, demo_message: related || null },
+      { text, head: active.value!.head, material, material_page: page, material_part:part?.part, material_revision:part?.revision, intent: mode, demo_message: related || null },
       (event) => {
         if (event.type === 'question') {
           sent = true
@@ -412,6 +465,7 @@ async function send() {
       demoPrefix.value = prefix
       source.value = material || ''
       sourcePage.value = page
+      segment.value=part
     }
     fail(e)
   } finally {
@@ -470,21 +524,55 @@ async function newLesson() {
   await choose(l)
   close()
   form.value = fresh()
-  alertUser('课堂已创建，可继续添加资料')
+  alertUser(personal.value?'主题已创建，可继续添加资料':'课堂已创建，可继续添加资料')
+}
+type Album={id:string;title:string;n:number;revision:number}
+const album=ref<Album>(), photos=ref<File[]>([]), fromShelf=ref(false)
+function preparePhotos(initial:File[],existing?:Album){
+  fromShelf.value=modal.value==='shelf'
+  album.value=existing
+  photos.value=initial
+  open('pictures')
+}
+watch(modal,where=>{if(where!=='pictures'){photos.value=[];album.value=undefined}})
+async function storePhotos(title:string,images:File[]){
+  const fd=new FormData()
+  images.forEach(f=>fd.append('files',f))
+  fd.append('title',title)
+  const target=album.value
+  if(target){
+    fd.append('key',target.id)
+    fd.append('revision',String(target.revision))
+  }else fd.append('lesson',course.value!.id)
+  const result=await api('/study/materials','POST',fd)
+  await refreshList()
+  const updated=files.value.find(f=>f.id===result.id)
+  if(updated){
+    doc.value=updated
+    startPage.value=result.first
+    open('materials')
+  }else shelf(result.id,1,result.first)
+  alertUser('已保存《'+title+'》，共 '+result.pages+' 页')
 }
 async function upload(e: Event) {
   const el = e.target as HTMLInputElement,
     f = el.files?.[0]
   if (!f) return
+  const picked=Array.from(el.files||[])
+  el.value=''
+  if(personal.value && (picked.length>1 || /\.(jpe?g|png|webp)$/i.test(f.name))){
+    preparePhotos(picked)
+    return
+  }
   const fd = new FormData()
   fd.append('file', f)
   fd.append('private', String(privateUpload.value))
-  el.value = ''
   const uploaded = await api('/lessons/' + course.value!.id + '/materials', 'POST', fd)
   await refreshList()
   startPage.value = 1
   doc.value = files.value.find(x => x.id === uploaded?.id) || files.value.at(-1)
   privateUpload.value = true
+  open('materials')
   alertUser('已添加资料 ' + f.name)
 }
 async function annotate() {
@@ -497,15 +585,95 @@ async function copyText(text: string) {
   await navigator.clipboard.writeText(text)
   alertUser('已复制')
 }
+async function removeFile(file: Doc) {
+  if (!window.confirm('确认删除《' + file.title + '》？原件、文字和识别稿将被删除，'+(personal.value?'所有主题引用和书签将一并移除，':'')+'历史问答仍保留。此操作无法撤销。')) return
+  await api('/lessons/' + course.value!.id + '/materials/' + file.id, 'DELETE')
+  deleted(file.id)
+  alertUser('已删除资料 ' + file.title)
+}
+function deleted(id:string){
+  files.value = files.value.filter(f => f.id !== id)
+  if (source.value === id) source.value = ''
+  startPage.value = 1
+  doc.value = files.value[0]
+}
 function pageSaved(file: Doc) {
+  file.lesson_id=files.value.find(f=>f.id===file.id)?.lesson_id
   files.value = files.value.map(f => f.id === file.id ? file : f)
   if (doc.value?.id === file.id) doc.value = file
 }
 function selectPage(page: number) {
+  segment.value=undefined
   source.value = doc.value!.id
   sourcePage.value = page
   close()
   void nextTick(() => input.value?.focus())
+}
+function shelf(id?:string,part=1,page?:number|null,revision?:number){
+ readingStart.value=id?{id,part,page:page??undefined,revision}:undefined
+ open('shelf')
+}
+function usePassage(id:string,part:number,revision:number,page?:number){
+ source.value=id
+ sourcePage.value=page
+ segment.value=page?undefined:{part,revision}
+ close()
+ void nextTick(()=>input.value?.focus())
+}
+async function unlink(file:Doc){
+ await api('/study/links/'+course.value!.id+'/'+file.id,'DELETE')
+ if(source.value===file.id)source.value=''
+ await refreshList()
+ doc.value=files.value[0];startPage.value=1
+ alertUser('已移除当前主题的引用，原件保留在资料库中')
+}
+type Past={lesson_id:string;branch:string;id:string;topic:string}
+const past=ref<Past[]>([])
+let recallEpoch=0
+async function related(){
+ const epoch=++recallEpoch
+ past.value=[]
+ if(!journalAvailable.value||!active.value?.read_memory)return
+ const rows=await api('/study/related/'+active.value.id)
+ if(epoch===recallEpoch)past.value=rows
+}
+watch([()=>active.value?.id,()=>active.value?.read_memory, journalAvailable],related)
+const reminder=computed(()=>{
+ if(busy.value||!draft.value.trim()||!past.value.length)return
+ const terms=new Set(draft.value.slice(0,160).toLowerCase().match(/[a-z0-9]{3,}/g) || [])
+ for(const m of draft.value.slice(0,160).matchAll(/(?=([\u4e00-\u9fff]{2}))/g)){
+   if(!/什么|怎么|为什|一下|解释|可以|知道|这个|讲讲|时候|一个|如何|问题|请问|告诉|的是|帮我|理解|意思|这节|节课|概念|模型/.test(m[1]!))terms.add(m[1]!)
+ }
+ let score=0,best:Past|undefined
+ for(const r of past.value){
+   const weight=[...terms].filter(t=>r.topic.toLowerCase().includes(t)).length
+   if(weight>score){score=weight;best=r}
+ }
+ return best
+})
+async function resume(row:Omit<Past,'topic'>){
+ const lesson=home.value?.lessons.find(l=>l.id===row.lesson_id)
+ if(!lesson)return
+ if(draft.value && !window.confirm('回到原问题将离开当前会话，未发送的文字会清空。继续吗？'))return
+ close()
+ if(course.value?.id!==lesson.id)await choose(lesson)
+ const b=branches.value.find(b=>b.id===row.branch)
+ if(!b)return alertUser('没有找到原会话，请刷新')
+ await view(b)
+ await nextTick()
+ requestAnimationFrame(()=>requestAnimationFrame(()=>{
+   const el=document.querySelector('[data-turn="'+CSS.escape(row.id)+'"]')
+   if(el){el.scrollIntoView({block:'center'});el.animate([{background:'#dcefe5'},{background:'transparent'}],{duration:1800})}
+ }))
+}
+async function reviewPages(id:string,origin:string,page:number){
+  if(!files.value.some(f=>f.id===id)){
+    const target=home.value?.lessons.find(l=>l.id===origin)
+    if(!target)return alertUser('找不到来源主题，请刷新')
+    if(draft.value && !window.confirm('前往「'+target.title+'」校对会清空未发送的文字。继续吗？'))return
+    await choose(target)
+  }
+  openPage(id,page)
 }
 function openPage(id: string, page: number) {
   const file = files.value.find(f => f.id === id)
@@ -522,19 +690,22 @@ function reference() {
 }
 function showSources(m: Turn) {
   startPage.value = 1
-  doc.value = files.value.find((x) => x.title === m.sources.split(' | ')[0]) || files.value[0]
+  doc.value = files.value.find((x) => x.title === m.sources.split(' | ')[0])
+  if (!doc.value) return alertUser('这份参考资料已删除或不可用')
   open('materials')
 }
 onMounted(async () => {
   try {
     await start()
+    if (home.value?.guest && !home.value?.account) alertUser('临时空间 · 退出或满 2 小时后清空')
   } catch (e) {
     if (!locked.value) fail(e)
   }
 })
 </script>
 <template>
-  <div v-if="locked" class="entry">
+  <div v-if="locked && platform" class="entry"><div class="entry-card"><Access /></div></div>
+  <div v-else-if="locked" class="entry">
     <form class="entry-card" @submit.prevent="enter">
       <div class="brand">
         <i><Lightbulb /></i>问灯 <small>教师体验</small><ReadingSize />
@@ -558,7 +729,7 @@ onMounted(async () => {
         >请只使用虚构资料。<template v-if="relay"
           >体验记录保存在邀请人的电脑上，网络由 {{ relay }} 中转。</template
         >
-        <template v-else>体验记录保存在邀请人的服务器上。</template
+        <template v-else>普通体验记录保存在服务器上，短码访客使用独立临时课堂。</template
         >使用在线模型时，相关提问、资料片段和选择识别或附带的原页会发送给 DeepSeek。</small
       >
     </form>
@@ -573,8 +744,12 @@ onMounted(async () => {
         ><button class="mobile" aria-label="关闭侧栏" @click="menu = false"><X /></button>
       </div>
       <div class="side-scroll">
+        <div class="study-tools" v-if="personal">
+          <button :disabled="busy||loading" @click="shelf()"><Library/>资料库</button>
+          <button v-if="journalAvailable" :disabled="busy||loading" @click="open('journal')"><History/>学习回顾</button>
+        </div>
         <div class="label">
-          我的课堂 <button v-if="teacher" title="新建课堂" @click="open('lesson')"><Plus /></button>
+          {{personal?'我的学习':'我的课堂'}} <button v-if="teacher || personal" :title="personal?'新建主题':'新建课堂'" @click="open('lesson')"><Plus /></button>
         </div>
         <button
           class="row lesson"
@@ -629,10 +804,10 @@ onMounted(async () => {
       <button class="row mem" v-if="!teacher" :disabled="busy || loading" @click="open('memory')">
         <Heart />学习记忆<small>{{ memory.length }} 条</small>
       </button>
-      <button class="row profile" :disabled="busy || loading" @click="open('profile')">
+      <button class="row profile" :disabled="busy || loading" @click="open(personal && !home?.guest ? 'account' : 'profile')">
         <i>{{ person?.initial }}</i><span
           ><b>{{ person?.name }}</b
-          ><small>体验班 · {{ teacher ? '教师' : '学生' }}</small></span
+          ><small>{{home?.account ? (home.guest?'登录 / 注册':home.account.admin?'管理后台':'账号设置') : (home?.guest ? '临时访客' : '体验班') + (teacher ? ' · 教师' : ' · 学生')}}</small></span
         ><ChevronsUpDown />
       </button>
     </aside>
@@ -640,7 +815,7 @@ onMounted(async () => {
       <header>
         <button ref="opener" class="mobile" :aria-expanded="menu" aria-label="打开侧栏" @click="menu = true"><Menu /></button>
         <div class="crumb">
-          <span>{{ teacher ? '教师空间' : '我的课堂' }}</span><ChevronRight /><b>{{
+          <span>{{personal?'我的学习':teacher ? '教师空间' : '我的课堂'}}</span><ChevronRight /><b>{{
             course.title
           }}</b>
         </div>
@@ -657,12 +832,12 @@ onMounted(async () => {
           <Library /><span>课堂资料</span> <small>{{ files.length }}</small>
         </button>
         <button
-          class="quick-role"
-          aria-label="切换体验身份"
+          class="quick-role" :class="{'my-account':home.account}"
+          :aria-label="home.account?'账号与设置':'切换体验身份'"
           :disabled="busy || loading"
-          @click="open('profile')"
+          @click="open(personal && !home?.guest ? 'account' : 'profile')"
         >
-          <span>{{ teacher ? '教师' : '学生' }}</span><ChevronsUpDown />
+          <span>{{home.account?(home.guest?'登录':home.account.admin?'管理':'账号'):teacher ? '教师' : '学生'}}</span><ChevronsUpDown />
         </button>
       </header>
       <template v-if="!teacher">
@@ -757,15 +932,16 @@ onMounted(async () => {
                       <ThumbsDown />
                     </button>
                     <button title="复制" @click="copyText(m.content)"><Copy /></button>
-                    <button v-for="c in m.citations" :key="c.document + ':' + c.page" :title="c.title"
-                      :aria-label="c.title + ' 第 ' + c.page + ' 页'" @click="openPage(c.document, c.page)">
-                      <FileText />原页 {{ c.page }}
+                    <button v-for="c in m.citations" :key="c.document + ':' + c.page + ':' + c.part" :title="c.title"
+                      :disabled="!files.some(f => f.id === c.document)"
+                      :aria-label="c.title + ' 第 ' + (c.page||c.part) + (c.page?' 页':' 段')" @click="personal && c.part ? shelf(c.document,c.part,c.page,c.revision) : openPage(c.document,c.page||1)">
+                      <FileText />{{ files.some(f => f.id === c.document) ? (c.image ? '附图' : '文字') + (c.page?' · 第 ' + c.page + ' 页':' · 第 '+c.part+' 段') : '原页已移除' }}
                     </button>
                     <button v-if="m.sources && !m.citations?.length" :title="m.sources" @click="showSources(m)">
                       <FileText />参考资料
                     </button>
                     <button
-                      :class="{ active: m.shared }"
+                      v-if="!personal" :class="{ active: m.shared }"
                       @click="
                         () => {
                           sharing = m
@@ -803,10 +979,11 @@ onMounted(async () => {
         </div>
         <div class="bottom wrap">
           <button v-if="unread" class="new-reply" type="button" @click="bottom">有新回复 ↓</button>
+          <button v-if="reminder" class="recall-link" @click="resume(reminder)"><History/><span>以前问过 · {{reminder.topic}}</span><ArrowUpRight/></button>
           <div class="composer">
             <div class="context-chips" v-if="source || intent !== 'auto'">
               <button v-if="source" type="button" :disabled="busy" @click="source = ''" aria-label="取消指定资料">
-                <FileText /><span>{{ files.find(f => f.id === source)?.title }}{{ sourcePage ? ' · 第 ' + sourcePage + ' 页' : '' }}</span><X />
+                <FileText /><span>{{ files.find(f => f.id === source)?.title }}{{ sourcePage ? ' · 第 ' + sourcePage + ' 页' : segment?' · 第 '+segment.part+' 段':'' }}</span><X />
               </button>
               <button v-if="intent !== 'auto'" type="button" :disabled="busy" @click="intent = 'auto'" aria-label="恢复自动讲解">
                 {{ intent === 'guided' ? '引导我思考' : intent === 'explain' ? '直接讲解' : '只提示一步' }}<X />
@@ -863,7 +1040,7 @@ onMounted(async () => {
                 aria-label="发送"
                 class="send"
                 :disabled="!draft.trim() || busy || loading"
-                @click="send"
+                @click="send()"
               >
                 <ArrowUp />
               </button>
@@ -949,8 +1126,23 @@ onMounted(async () => {
     </main>
   </div>
   <ModalShell v-if="modal && !locked" :step="modal" :saving="saving" @dismiss="close">
+      <input v-if="(modal==='materials'||modal==='shelf') && (teacher||personal)" hidden ref="picker" type="file" :multiple="personal" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.md" @change="(e) => submit(() => upload(e))" />
+      <PhotoBatch v-if="modal==='pictures' && course" :initial="photos" :existing="album" :guest="!!home?.guest" :topic="course.title"
+        @save="(title,images)=>submit(()=>storePhotos(title,images))" @cancel="fromShelf?shelf():open('materials')"/>
+      <Shelf v-if="modal==='shelf' && personal && course" :course="course" :files="files" :start="readingStart" :guest="!!home?.guest" @changed="refreshList" @deleted="deleted" @review="(id,origin,page)=>submit(()=>reviewPages(id,origin,page))" @append="target=>preparePhotos([],target)" @upload="picker?.click()" @choose="usePassage" />
+      <Journal v-if="modal==='journal' && journalAvailable" @resume="resume" @changed="related" />
+      <Account v-if="modal==='account'" :admin="home?.account?.admin" @leave="leave" />
       <template v-if="modal === 'profile' && home">
-        <h2><GraduationCap />切换体验身份</h2>
+        <h2 v-if="home.account && !home.guest"><Settings2/>账号与身份</h2>
+        <template v-if="home.account">
+          <Access v-if="home.guest" guest />
+          <button class="choice" v-else @click="open('account')"><Settings2/>{{home.account.admin?'管理后台与账号设置':'账号设置与额度'}}</button>
+          <p class="hint" v-if="home.guest">退出后清空临时记录。访客每日 {{home.account.limit}} 问，同网络共享。</p>
+        </template>
+        <template v-if="!personal">
+        <h2 v-if="!home.account"><GraduationCap />切换体验身份</h2>
+        <h3 v-else>切换体验身份</h3>
+        <p v-if="home.guest" class="hint">独立访客课堂，退出、满 2 小时或服务重启后清空。单个文件限 2 MB。</p>
         <p class="hint">体验班的三个虚拟身份可以自由切换，请勿输入真实学生信息。</p>
         <button
           v-for="(p, id) in home.people"
@@ -961,7 +1153,8 @@ onMounted(async () => {
           <i>{{ p.initial }}</i>{{ p.name }} · {{ p.role === 'teacher' ? '教师' : '学生'
           }}<Check v-if="id === home.me" />
         </button>
-        <button v-if="home.invited" class="choice" @click="leave"><LogOut />退出体验</button>
+        </template>
+        <button v-if="home.invited" class="choice" @click="leave"><LogOut />{{home.account && !home.guest?'退出登录':'退出体验'}}</button>
       </template>
       <DecisionView v-if="modal === 'decision' && decision && developerKey" :record="decision" />
       <template v-if="modal === 'model'">
@@ -975,7 +1168,8 @@ onMounted(async () => {
             <button class="choice" :disabled="!keyInput.trim()"><KeyRound />开启教学决策复盘</button>
           </form>
         </template>
-        <p v-if="home?.invited">本次模型调用由邀请人提供。请勿输入私人信息或真实学生资料。</p>
+        <p v-if="home?.account">公测期间请使用非敏感资料，勿输入真实学生信息。</p>
+        <p v-else-if="home?.invited">本次模型调用由邀请人提供。请勿输入私人信息或真实学生资料。</p>
         <p v-else>
           本地演示使用内置问答。将密钥填入项目根目录 .env 的 DEEPSEEK_API_KEY
           后保存，下一次提问自动读取。
@@ -1023,13 +1217,15 @@ onMounted(async () => {
             @change="options({ write_memory: !active.write_memory })"
           />允许从本分支添加学习记忆</label
         >
-        <p class="hint">不会自动生成记忆。你仍然可以独立管理个人偏好。</p>
+        <p class="hint">{{journalAvailable?'开启学习回顾后，关闭写入会停止记录本分支的新问题。关闭读取后，本分支不提示相关旧问题。':'不会自动生成记忆。你仍然可以独立管理个人偏好。'}}</p>
       </template>
       <template v-if="modal === 'memory'">
         <h2><Heart />学习记忆</h2>
-        <p class="hint">这里仅保留你主动保存的偏好，教师端无法查看。修改或删除后，下次提问生效。</p>
+        <button class="choice" v-if="journalAvailable" @click="open('journal')"><History/>学习回顾 · 查找以前的问题</button>
+        <p class="hint">点击「添加记忆」，或在自己发出的问题下点「记为偏好」。保存后，同一学生在适用学科的新会话中也能使用。</p>
+        <p v-if="home?.guest" class="hint">访客记忆仅本次体验有效。</p>
         <div class="empty" v-if="!memory.length">
-          还没有学习记忆<br />例如「讲公式时，先解释它是怎么推导出来的」。
+          还没有学习记忆，系统不会自动记录错题或阅读进度。<br />例如「讲公式时，先解释它是怎么推导出来的」。
         </div>
         <div class="card" v-for="p in memory" :key="p.id">
           <small>{{ p.scope }}</small>
@@ -1096,28 +1292,52 @@ onMounted(async () => {
           </button>
         </div>
       </template>
+      <template v-if="modal === 'attach-page' && doc?.pages">
+        <h2><FileText />确认要问的图片</h2>
+        <p class="hint">请核对资料和页码。确认后仅本轮会把这张原图发给 DeepSeek。</p>
+        <label>课堂资料
+          <select :value="doc.id" @change="e => {
+            doc = files.find(f => f.id === (e.target as HTMLSelectElement).value)
+            startPage = suggestedPage(doc!, draft).page
+          }">
+            <option v-for="file in files.filter(f => (!source || source === f.id) && f.pages?.length && f.kind !== 'text')" :key="file.id" :value="file.id">{{ file.title }}</option>
+          </select>
+        </label>
+        <label>选择原页
+          <select v-model="startPage">
+            <option v-for="n in doc.pages.length" :key="n" :value="n">第 {{ n }} 页</option>
+          </select>
+        </label>
+        <div class="paper" :key="doc.id + startPage"><img :alt="doc.title + ' 第 ' + startPage + ' 页'" style="display:block;width:100%" :src="'/api/materials/' + doc.id + '/pages/' + startPage" /></div>
+        <div class="flex">
+          <button @click="close(); send(true)">仅发文字</button>
+          <button class="primary" @click="sendWithPage">带第 {{ startPage }} 页发送</button>
+        </div>
+      </template>
       <template v-if="modal === 'materials'">
-        <h2><Library />课堂资料</h2>
+        <h2><Library />{{personal?'本主题资料':'课堂资料'}}</h2>
+        <button v-if="personal" class="choice" @click="shelf()"><BookOpen/>打开资料库 · 搜索、引用与书签</button>
         <p class="hint">
           {{ course?.title }} ·
           {{
             teacher
-              ? '支持 PDF（含扫描件）、JPG、PNG、WebP、TXT 和 MD。限 8 MB、80 页。PPT 请先导出为 PDF。'
-              : '自动参考相关文字。想问图表或手写内容，请选择原页。'
+              ? '支持 PDF（含扫描件）、JPG、PNG、WebP、TXT 和 MD。限 ' + (home?.guest ? '2' : '8') + ' MB、80 页。PPT 请先导出为 PDF。'
+              : '默认参考文字。询问图片时可确认附带原页，也可提前选好页码。'
           }}
         </p>
-        <template v-if="teacher">
-          <label>新资料可见范围
+        <template v-if="teacher || personal">
+          <label v-if="teacher">新资料可见范围
             <select v-model="privateUpload">
               <option :value="true">教师私有 · 不参与学生答疑</option>
               <option :value="false">学生可见 · 开放原页和文字</option>
             </select>
           </label>
-          <p class="hint">上传后范围固定。体验身份可自由切换，仅用虚构资料。</p>
+          <p v-if="personal" class="hint">支持 PDF、图片、TXT 和 MD。多选图片可合为一份，之后可继续补页。每批限 {{home?.guest?2:8}} MB。</p>
+          <p v-else class="hint">上传后范围固定。体验身份可自由切换，仅用虚构资料。</p>
           <button class="primary" @click="picker?.click()"><Upload />添加资料</button>
-          <input hidden ref="picker" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.md" @change="(e) => submit(() => upload(e))" />
+
         </template>
-        <p class="empty" v-if="!files.length">这节课还没有上传资料。</p>
+        <p class="empty" v-if="!files.length">{{ personal ? '上传资料后可在这里查看和提问。' : teacher ? '这节课还没有上传资料。' : '这节课暂无学生可见的资料。可请教师上传时选择「学生可见」。' }}</p>
         <button
           class="choice"
           v-for="file in files"
@@ -1130,10 +1350,12 @@ onMounted(async () => {
           <FileText /><b>{{ file.title }}<small v-if="teacher"> · {{ file.private ? '教师私有' : '学生可见' }}</small></b>
           <ChevronRight />
         </button>
-        <PageReader v-if="doc?.pages && doc.kind !== 'text'" :key="doc.id + ':' + startPage"
-          :doc="doc" :start="startPage" :teacher="teacher" :configured="!!home?.configured"
-          @ask="selectPage" @saved="pageSaved" />
-        <div v-else-if="doc" :key="doc.id" class="paper" tabindex="0" :aria-label="doc.title">{{ doc.pages?.[0]?.text ?? doc.content }}</div>
+        <button v-if="personal && doc && (doc.kind==='photo'||doc.kind==='album')" class="choice append-images"
+          @click="preparePhotos([],{id:doc.id,title:doc.title,n:doc.pages!.length,revision:doc.revision!})"><Plus/>补充图片 · 已有 {{doc.pages?.length}} 页</button>
+        <button v-if="personal && doc" class="choice" @click="shelf(doc.id)"><BookOpen/>章节、原文与书签</button>
+        <button v-if="personal && doc && doc.lesson_id && doc.lesson_id!==course?.id" class="choice" @click="submit(()=>unlink(doc!))">从本主题移除引用</button>
+        <button v-else-if="(teacher || personal) && doc" class="danger" style="margin-top:.7rem;overflow-wrap:anywhere"
+          @click="submit(() => removeFile(doc!))"><Trash2 />删除所选资料</button>
         <div class="flex" v-if="!teacher && doc">
           <button
             @click="
@@ -1149,6 +1371,7 @@ onMounted(async () => {
             @click="
               () => {
                 sourcePage = undefined
+                segment = undefined
                 source = doc!.id
                 close()
               }
@@ -1157,11 +1380,15 @@ onMounted(async () => {
             只参考这份
           </button>
         </div>
+        <PageReader v-if="doc?.pages && doc.kind !== 'text'" :key="doc.id + ':' + startPage"
+          :doc="doc" :start="startPage" :teacher="teacher || personal" :personal="personal" :configured="!!home?.configured"
+          @ask="selectPage" @saved="pageSaved" />
+        <div v-else-if="doc" :key="doc.id" class="paper" tabindex="0" :aria-label="doc.title">{{ doc.pages?.[0]?.text ?? doc.content }}</div>
       </template>
       <form v-if="modal === 'lesson'" @submit.prevent="submit(newLesson)">
-        <h2>新建课堂</h2>
+        <h2>{{personal?'新建主题':'新建课堂'}}</h2>
         <label
-          >课堂名称<input
+          >{{personal?'主题名称':'课堂名称'}}<input
             v-model="form.title"
             maxlength="80"
             required
@@ -1169,7 +1396,7 @@ onMounted(async () => {
         /></label>
         <div class="duo">
           <label>学科<input v-model="form.subject" maxlength="15" required /></label
-          ><label>上课日期<input type="date" v-model="form.day" required /></label>
+          ><label>{{personal?'创建日期':'上课日期'}}<input type="date" v-model="form.day" required /></label>
         </div>
         <label
           >关键词（可选）<input
@@ -1182,7 +1409,7 @@ onMounted(async () => {
             placeholder="也可以在创建后上传资料"
           ></textarea></label
         ><button class="primary" :disabled="!form.title.trim() || !form.subject.trim()">
-          发布到体验班
+          {{personal?'创建个人主题':'发布到体验班'}}
         </button>
       </form>
       <form v-if="modal === 'note'" @submit.prevent="submit(annotate)">

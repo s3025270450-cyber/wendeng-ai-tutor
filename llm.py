@@ -50,7 +50,16 @@ async def complete(messages, key, model, mode):
         payload["reasoning_effort"] = "max"
     if mode in ("plan", "scene"):
         payload["response_format"] = {"type": "json_object"}
-    if not charge():
+    from trial import active
+
+    ticket = None
+    if getattr(active, "platform", False):
+        import hubdb
+
+        ticket = hubdb.reserve(mode)
+        if not ticket:
+            raise ModelError("本次模型或识别额度不足，或登录已失效。请查看账号额度。")
+    elif not charge():
         raise ModelError("本次体验的模型调用额度已用完，仍可查看记录和打开已保存的演示。")
     started = monotonic()
     call = dict(stage=mode, model=MODEL, status="error")
@@ -105,6 +114,8 @@ async def complete(messages, key, model, mode):
         raise ModelError("无法读取模型回复，请稍后重试。") from None
     finally:
         call["elapsed_ms"] = round((monotonic() - started) * 1000)
+        if ticket:
+            hubdb.record(ticket, call)
 
 
 def listening_prompt():

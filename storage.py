@@ -7,12 +7,23 @@ from uuid import uuid4
 
 from sqlalchemy import JSON, Boolean, ForeignKey, String, Text, create_engine, event, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+from sqlalchemy.pool import NullPool
+
+import trial
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 DATA.mkdir(exist_ok=True)
 URL = os.getenv("WENDENG_DATABASE_URL") or f"sqlite:///{(DATA / 'wendeng.db').as_posix()}"
-engine = create_engine(URL, pool_pre_ping=True)
+engine = create_engine(
+    URL,
+    pool_pre_ping=True,
+    **(
+        {"pool_size": 5, "max_overflow": 3, "pool_timeout": 5, "hide_parameters": True}
+        if URL.startswith("postgresql")
+        else {}
+    ),
+)
 if engine.dialect.name == "sqlite":
 
     @event.listens_for(engine, "connect")
@@ -22,7 +33,15 @@ if engine.dialect.name == "sqlite":
         connection.execute("PRAGMA journal_mode=WAL")
 
 
-DB = sessionmaker(engine, expire_on_commit=False)
+class ClassroomSessions(sessionmaker):
+    def __call__(self, **kwargs):
+        room = trial.guest.get()
+        if room is not None:
+            kwargs["bind"] = room.engine
+        return super().__call__(**kwargs)
+
+
+DB = ClassroomSessions(engine, expire_on_commit=False)
 
 
 def uid():
@@ -76,16 +95,37 @@ class Handout(Entity):
     pages: Mapped[list[dict]] = mapped_column(JSON)
     revision: Mapped[int] = mapped_column(default=1)
 
-    def as_dict(self):
+    drafts: Mapped["RecognitionDrafts | None"] = relationship(
+        cascade="all, delete-orphan", single_parent=True
+    )
+
+    @property
+    def review_pages(self):
+        # Old versions return Handout.pages verbatim. Keep unapproved content separate.
+        drafts = self.drafts.items if self.drafts else {}
+        return [
+            {**p, "draft": drafts[str(n)]} if str(n) in drafts and not p["checked"] else p
+            for n, p in enumerate(self.pages, 1)
+        ]
+
+    def as_dict(self, *, teacher=False):
         return dict(
             id=self.id,
             title=self.title,
             private=self.private,
             kind=self.kind,
-            pages=self.pages,
+            pages=self.review_pages if teacher else self.pages,
             revision=self.revision,
             content="",
         )
+
+
+class RecognitionDrafts(Base):
+    __tablename__ = "recognition_drafts"
+    handout_id: Mapped[str] = mapped_column(
+        ForeignKey("handouts.id", ondelete="CASCADE"), primary_key=True
+    )
+    items: Mapped[dict] = mapped_column(JSON)
 
 
 def course_materials(db, lesson_id, *, include_private=False):
@@ -212,11 +252,43 @@ def path(db, branch):
     return result[::-1]
 
 
-def initialize():
+class GuestRoom:
+    """An ephemeral SQLite database per invitation session, never the server volume."""
+
+    def __init__(self):
+        self.extractions = set()
+        self.closed = False
+        self.engine = create_engine(
+            f"sqlite:///file:{uid()}?mode=memory&cache=shared&uri=true",
+            poolclass=NullPool,
+            connect_args={"check_same_thread": False},
+        )
+
+        @event.listens_for(self.engine, "connect")
+        def setup(conn, record):
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA max_page_count=2048")  # 8 MiB with default SQLite pages
+
+        # Keep the named memory DB alive between independent requests.
+        self.anchor = self.engine.connect()
+        try:
+            initialize(self.engine)
+        except Exception:
+            self.close()
+            raise
+
+    def close(self):
+        self.closed = True
+        self.anchor.close()
+        self.engine.dispose()
+
+
+def initialize(target=None):
     from samples import EXAMPLES
 
-    Base.metadata.create_all(engine)
-    with DB.begin() as db:
+    target = engine if target is None else target
+    Base.metadata.create_all(target)
+    with DB(bind=target) as db, db.begin():
         if db.scalar(select(Lesson.id).limit(1)):
             return
         for item in EXAMPLES:

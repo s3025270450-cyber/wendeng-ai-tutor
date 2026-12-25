@@ -6,6 +6,9 @@ async function pages(page, room) {
     id: 'scan', title: '板书.pdf', kind: 'pdf', revision: 1, content: '',
     pages: [{ text: '第一页', checked: false }, { text: '', checked: false }],
   }]
+  await page.route('**/api/materials/scan/batch**', route => route.fulfill({
+    json: { running: false, current: 0, stopping: false, errors: {} },
+  }))
   await page.route('**/api/materials/scan/pages/*', async route => {
     if (route.request().method() === 'PUT') {
       const { text, revision } = route.request().postDataJSON()
@@ -54,4 +57,71 @@ test('T09 教师识别草稿需手动确认，窄屏可校对', async ({ room, p
   await expect(page.getByText('教师已校对', { exact: true })).toBeVisible()
   expect(room.handouts[0].pages[1].text).toBe('动量 p = mv')
   expect(await page.getByRole('dialog').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+})
+
+test('T09 询问课件模型时先预览推荐页，确认后才发送', async ({ room, page }) => {
+  await pages(page, room)
+  room.handouts[0].pages[0].text = '【图表：左侧 3D 模型与参数控制面板】'
+  room.handouts[0].pages[1].text = '第三方模型服务，ppt 里的模型'
+  await room.open()
+  await page.getByLabel('本课资料', { exact: true }).click()
+  await button(page, '只参考这份').click()
+  await input(page).fill('ppt中这个模型图片你能看到吗？是什么？')
+  await send(page).click()
+  await expect(page.getByLabel('选择原页')).toHaveValue('1')
+  expect(room.question).toBeUndefined()
+  await button(page, '带第 1 页发送').click()
+  await expect.poll(() => room.question?.material_page).toBe(1)
+  expect(room.question.material).toBe('scan')
+})
+
+test('T09 看到的 3D 甲烷模型在第二份资料，附图前需确认', async ({ room, page }) => {
+  await pages(page, room)
+  room.handouts[0].pages[1].text = '【图表：左侧 3D 模型与参数控制面板】甲烷'
+  room.handouts.unshift({ ...room.handouts[0], id: 'other', title: '其他.pdf', pages: [{text: '绪论', checked: true}] })
+  await room.open()
+  await input(page).fill('这节课我们看到有一个3D甲烷模型，你给我讲一下')
+  await send(page).click()
+  await expect(page.getByAltText('板书.pdf 第 2 页')).toBeVisible()
+  expect(room.question).toBeUndefined()
+  await button(page, '带第 2 页发送').click()
+  await expect.poll(() => room.question?.material_page).toBe(2)
+  expect(room.question.material).toBe('scan')
+})
+
+test('T09 教师批量确认、取消删除和确认删除', async ({ room, page }) => {
+  await pages(page, room)
+  const doc = room.handouts[0]
+  doc.pages[0].checked = true
+  await page.route('**/api/materials/scan/batch**', route => {
+    if (route.request().method() === 'POST') {
+      doc.pages[1] = route.request().url().endsWith('confirm')
+        ? { text: '识别结果', checked: true }
+        : { text: '', draft: '识别结果', checked: false }
+      doc.revision++
+    }
+    return route.fulfill({ json: { running: false, current: 0, stopping: false, errors: {}, file: doc } })
+  })
+  let removed = false
+  await page.route('**/api/lessons/methane/materials/scan', route => {
+    removed = route.request().method() === 'DELETE'
+    return route.fulfill({ json: { ok: true } })
+  })
+  await room.open('teacher')
+  await resize(page, 320, 568)
+  await button(page, '课堂资料').click()
+  page.once('dialog', d => d.accept())
+  await button(page, '一键识别全部（1 页）').click()
+  await button(page, '下一页').click()
+  await expect(page.getByLabel('本页校对文字')).toHaveValue('识别结果')
+  page.once('dialog', d => d.accept())
+  await button(page, '确认并保存全部（1 页）').click()
+  await expect(page.getByText('教师已校对', { exact: true })).toBeVisible()
+  page.once('dialog', d => d.dismiss())
+  await button(page, '删除所选资料').click()
+  expect(removed).toBeFalsy()
+  page.once('dialog', d => d.accept())
+  await button(page, '删除所选资料').click()
+  await expect(page.getByText('这节课还没有上传资料。')).toBeVisible()
+  expect(removed).toBeTruthy()
 })

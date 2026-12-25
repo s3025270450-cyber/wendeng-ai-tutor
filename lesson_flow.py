@@ -218,6 +218,12 @@ def retrieve(materials, question, selected=None, kind="", listen=False, page_num
         terms.update(("甲烷", "键角", "四面", "成键"))
     ranked = []
     excluded = []
+    # A request for an overview may share no words with the actual material.
+    overview = re.search(
+        r"(?:这一?节|这篇|本节|本章|这章|本课|这份|全文|全篇).{0,14}(?:重要|重点|核心|讲了什么|主要|概念|主旨)|(?:概括|总结|梳理).{0,8}(?:资料|本章|这篇|这节|本课|全文)",
+        question,
+    )
+    samples = {}
     page = re.search(r"第\s*(\d{1,6})\s*页", question)
     for material in materials:
         if selected and material.id != selected:
@@ -263,8 +269,17 @@ def retrieve(materials, question, selected=None, kind="", listen=False, page_num
                 ):
                     excluded.append({**ref, "reason": "先讲动量定义"})
                     continue
+                if overview and not page_number and not page:
+                    samples.setdefault((material.id, number or num), (ref, body))
                 if not score and not page_number and not page and not (selected and not terms):
                     continue
                 ranked.append((ref, body))
     chosen = sorted(ranked, key=lambda v: -v[0]["score"])[:4]
+    if not chosen and samples:
+        entries = list(samples.values())
+        chosen = (
+            entries
+            if len(entries) <= 4
+            else [entries[round(i * (len(entries) - 1) / 3)] for i in range(4)]
+        )
     return [dict(**ref, text=body) for ref, body in chosen], excluded[:6]

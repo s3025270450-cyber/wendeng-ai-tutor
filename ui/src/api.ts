@@ -27,16 +27,16 @@ export type Turn = {
   content: string
   engine: string
   status: string
-  citations?: { document: string; title: string; page: number }[]
+  citations?: { document: string; title: string; page: number|null; image?: boolean; part?:number; revision?:number; heading?:string }[]
   sources: string
   shared: boolean
   note: string
   vote: number
 }
 export type Doc = {
-  id: string; title: string; content: string
-  private?: boolean; kind?: 'text' | 'pdf' | 'photo'; revision?: number
-  pages?: { text: string; checked: boolean }[]
+  id: string; title: string; content: string; lesson_id?:string
+  private?: boolean; kind?: 'text' | 'pdf' | 'photo' | 'album'; revision?: number
+  pages?: { text: string; checked: boolean; draft?: string }[]
 }
 export type Pref = { id: string; value: string; scope: string; revision: number }
 export type RecordQA = {
@@ -56,6 +56,8 @@ export type Report = {
 export type Home = {
   version: string
   invited: boolean
+  guest?: boolean
+  account?: { username:string|null;nickname:string;admin:boolean;unlimited:boolean;limit:number|null;used:number }
   diagnostics_available?: boolean
   review_available?: boolean
   people: Record<string, { name: string; initial: string; role: string }>
@@ -64,6 +66,7 @@ export type Home = {
   model: string
   lessons: Lesson[]
 }
+export const platform=ref(false)
 export const locked = ref(false)
 export const notice = ref('')
 let timer: number
@@ -97,7 +100,7 @@ async function request(url: string, method: string, data?: unknown, reviewKey?: 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
     signal.throwIfAborted()
-    if (res.status === 401) locked.value = true
+    if (res.status === 401) { platform.value = !!err.platform; locked.value = true }
     throw Error(typeof err.detail === 'string' ? err.detail : '无法完成操作，请检查输入或刷新重试')
   }
   return res

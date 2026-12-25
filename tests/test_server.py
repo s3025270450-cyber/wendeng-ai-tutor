@@ -83,6 +83,7 @@ os.environ.pop('DEEPSEEK_API_KEY', None)
 os.environ['WENDENG_HOST'] = '8.8.8.8'
 os.environ['WENDENG_CODE'] = '0123456789ABCDEF'
 os.environ['WENDENG_DAYS'] = '3'
+os.environ['WENDENG_GUEST_CODE'] = '123456'
 os.environ['WENDENG_LIMIT'] = '5'
 for suffix in ('html','js'):
     (root / ('review.' + suffix)).write_text('fixture')
@@ -105,6 +106,42 @@ with TestClient(server.create_app(), base_url=origin, headers={'origin':origin})
     assert 'text/event-stream' in response.headers['content-type'] and 'done' in response.text
     assert c.post('/api/leave').is_success
     assert c.get('/api/review/index.html').status_code == 401
+    assert c.post('/api/enter', json={'code':'123456'}).is_success
+    guest = c.get('/api/home').json()
+    assert guest['guest'] and guest['me'] == 'lin' and not guest['review_available']
+    assert c.get('/api/review/index.html').status_code == 403
+    assert c.get('/api/branches/'+branch).status_code == 404
+    assert c.post('/api/preferences', json={'scope':'math','value':'isolated'}).is_success
+    assert c.get('/api/preferences').json()[0]['value'] == 'isolated'
+    guestbranch = c.post('/api/lessons/methane/branches').json()['id']
+    answer = c.post('/api/branches/'+guestbranch+'/chat', json={'text':'hello', 'head':None})
+    assert 'done' in answer.text and c.get('/api/branches/'+guestbranch).is_success
+    assert c.post('/api/demo/teacher').is_success
+    created = c.post('/api/lessons', json={'title':'demo','subject':'math','day':'2026-12-10'}).json()['id']
+    assert c.get('/api/lessons/'+created).is_success
+    saved = dict(c.cookies)
+    c.cookies.clear()
+    assert c.post('/api/enter', json={'code':'123456'}).is_success
+    assert c.get('/api/preferences').json() == []
+    assert c.get('/api/lessons/'+created).status_code == 404
+    assert c.get('/api/branches/'+guestbranch).status_code == 404
+    assert c.post('/api/leave').is_success
+    assert len(trial.active.rooms) == 1
+    c.cookies.update(saved)
+    assert c.get('/api/lessons/'+created).is_success
+    assert c.post('/api/leave').is_success
+    assert not trial.active.rooms
+    c.cookies.clear()
+    c.cookies.update(saved)
+    assert c.get('/api/home').status_code == 401
+    c.cookies.clear()
+    assert c.post('/api/enter', json={'code':os.environ['WENDENG_CODE']}).is_success
+    assert not c.get('/api/home').json()['guest']
+    assert c.post('/api/demo/lin').is_success
+    assert c.get('/api/branches/'+branch).is_success
+    assert c.get('/api/branches/'+guestbranch).status_code == 404
+    assert c.get('/api/preferences').json() == []
+    assert c.get('/api/lessons/'+created).status_code == 404
 assert (root / 'data/trial.db').exists()
 """
     subprocess.run(
@@ -113,3 +150,21 @@ assert (root / 'data/trial.db').exists()
         check=True,
         timeout=45,
     )
+
+
+def test_guest_budget_is_shared_and_durable(tmp_path):
+    import trial
+
+    owner = ServerTrial("example.test", CODE, tmp_path, limit=150)
+    assert not owner.login("123456") and not owner.login("")
+    guest = ServerTrial("example.test", CODE, tmp_path, guest_code="123456")
+    from types import SimpleNamespace
+
+    token = trial.guest.set(SimpleNamespace(closed=False))
+    try:
+        assert all(guest.reserve() for _ in range(100))
+        restarted = ServerTrial("example.test", CODE, tmp_path, guest_code="123456")
+        assert not restarted.reserve() and restarted.remaining == 50
+    finally:
+        trial.guest.reset(token)
+    assert restarted.reserve() and restarted.remaining == 49

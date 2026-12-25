@@ -13,6 +13,7 @@ import llm
 import pedagogy
 import scenes
 import science
+import trial
 from storage import DATA, DB, Demonstration, Lesson, SceneExtension, course_materials
 
 REVISIONS = DATA / "scene-revisions"
@@ -46,7 +47,7 @@ def demo_source(demo):
 def scene_source(source: str):
     """Apply a local correction only to the exact saved scene, keeping history intact."""
     revision = REVISIONS / (sha256(source.encode("utf-8")).hexdigest() + ".json")
-    if revision.is_file():
+    if trial.guest.get() is None and revision.is_file():
         try:
             raw = json.loads(revision.read_text(encoding="utf-8"))
             scenes.compile_scene(raw)
