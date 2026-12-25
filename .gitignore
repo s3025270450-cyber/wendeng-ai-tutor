@@ -23,3 +23,4 @@ tools/*.download
 .releases/
 ui/review/
 ui/.layout-tests/
+deploy/
